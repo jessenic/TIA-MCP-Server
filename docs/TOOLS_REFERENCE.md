@@ -307,7 +307,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | `overwrite` | boolean | No | `true` | Overwrite existing block. |
   | `plc_name` | string | No | null | Target PLC name. |
   | `folder` | string | No | null | Subfolder inside Program Blocks. |
-- **OB cycle settings:** `CyclicTime` and `PhaseOffset` in SimaticML are microseconds (100 ms = `<CyclicTime>100000</CyclicTime>`). OBs have no `PhaseShift` attribute (use `PhaseOffset`), and `CyclicApplicationCycleTime` is read-only. The XML is imported unchanged. For imported cyclic interrupt OBs, the stored `CyclicTime` and `PhaseOffset` are read back on extra lines, and suspicious settings are listed under `Warnings:` (for example `CyclicTime` below 1000 us, a value that is not a whole number of milliseconds, a `PhaseShift` element, or `PhaseOffset` not smaller than `CyclicTime`). If the import fails, the same hints are added to the error.
+- **OB cycle settings:** The unit of `CyclicTime` and `PhaseOffset` in SimaticML depends on the target CPU: microseconds on S7-1500 and S7-1200 G2 (100 ms = `<CyclicTime>100000</CyclicTime>`) and milliseconds on the classic S7-1200 (100 ms = `<CyclicTime>100</CyclicTime>`). The CPU family comes from the order number of the target CPU. OBs have no `PhaseShift` attribute (use `PhaseOffset`), and `CyclicApplicationCycleTime` is read-only. The XML is imported unchanged. For imported cyclic interrupt OBs, the stored `CyclicTime` and `PhaseOffset` are read back on extra lines, and suspicious settings are listed under `Warnings:` (for example on S7-1500 and S7-1200 G2 `CyclicTime` below 1000 us or not a whole number of milliseconds, on the classic S7-1200 `CyclicTime` outside 1..60000 ms, a `PhaseShift` element, or `PhaseOffset` not smaller than `CyclicTime`). If the import fails, the same hints are added to the error.
 
 ---
 
@@ -458,7 +458,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | `expected_current_value` | integer | No | null | Guard in the same unit. If the current value differs, the status is `conflict` and nothing is written. |
   | `plc_name` | string | No | null | Exact PLC software name. |
   | `group_path` | string | No | null | Exact block group; required when the block name is duplicated. `""` is the root group. |
-- Openness and SimaticML store microseconds: 100 ms = 100000 us.
+- The value is converted to the CPU's unit: Openness stores microseconds on S7-1500 and S7-1200 G2 (100 ms = 100000) and milliseconds on the classic S7-1200 (100 ms = 100). A `us` value for the classic S7-1200 must be whole milliseconds. If the CPU family cannot be determined from the CPU's order number, `CyclicTime` and `PhaseOffset` are refused with `invalid_input`.
 - The attribute is written only when TIA Portal lists it as writable for that OB (`GetAttributeInfos`); otherwise the status is `not_supported` and nothing is written. F-CPU safety OBs are not supported.
 - **Status values:** `updated`, `unchanged`, `conflict`, `invalid_input`, `invalid_target`, `protected`, `not_supported`, `not_found`, `ambiguous`, `verification_failed`, `api_failure`.
 - **Sample Invocation:** `{ "block_name": "Cyclic interrupt", "attribute_name": "CyclicTime", "value": 100, "unit": "ms" }` sets the OB to 100 ms.
@@ -1825,7 +1825,7 @@ and return `Items`, `Offset`, `PageSize`, `TotalCount`, `HasMore`,
 ### `tia_get_block_attributes`
 - **Parameters:** Required exact `block_name`; optional `plc_name` and `group_path`, with the same ambiguity rules as `tia_get_block_info`.
 - **Returns:** Read status/value for the verified `IsConsistent` and `IsKnowHowProtected` attributes. An attribute read failure fails the operation; this does not claim arbitrary attribute enumeration or mutability.
-- **OBs:** also `SecondaryType`, `CyclicTime` and `PhaseOffset` (value in microseconds with `Unit` `"us"` and `ValueMs`), `PriorityNumber` and the read-only `CyclicApplicationCycleTime`. An attribute the OB does not have, or that reads as empty, has `Status` `"not_supported"`. Change these with `tia_set_block_attribute`.
+- **OBs:** also `SecondaryType`, `CyclicTime` and `PhaseOffset` (value in the CPU's unit: `Unit` `"us"` on S7-1500 and S7-1200 G2, `"ms"` on the classic S7-1200, `null` when the CPU family is unknown; `ValueMs` in milliseconds), `PriorityNumber` and the read-only `CyclicApplicationCycleTime`. An attribute the OB does not have, or that reads as empty, has `Status` `"not_supported"`. Change these with `tia_set_block_attribute`.
 
 ### `tia_get_tag_table_info`
 - **Parameters:** Required exact `table_name`; optional `plc_name` and `group_path`, with the same ambiguity rules.

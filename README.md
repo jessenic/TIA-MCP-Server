@@ -4,7 +4,7 @@
 [![Simulation](https://img.shields.io/badge/Simulation-S7--PLCSIM%20Advanced%20V8.0-008080.svg)](https://support.industry.siemens.com)
 [![Protocol](https://img.shields.io/badge/MCP-2024--11--05-blue.svg)](https://modelcontextprotocol.io)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.8%20x64-512BD4.svg)](https://dotnet.microsoft.com)
-[![Version](https://img.shields.io/badge/Version-v2.14.0-blue.svg)](#version-history--bug-fixes)
+[![Version](https://img.shields.io/badge/Version-v2.14.1-blue.svg)](#version-history--bug-fixes)
 [![Tools](https://img.shields.io/badge/Tools-153%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-153-tools)
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
@@ -115,7 +115,7 @@ flowchart TD
 - **Software Logic & Blocks**: Enumerate blocks with language and consistency state (`tia_list_blocks`), read block code (`tia_get_block_code`), import/overwrite SimaticML (`tia_import_block`), import complete SCL source (`tia_import_scl_block`), rename blocks in place (`tia_rename_block`), and delete obsolete blocks (`tia_delete_block`). SCL replacement backs up and deletes the old block before importing; failed imports attempt restoration, while compile errors are reported without rollback.
 - **Block code as source text**: `tia_get_block_code` returns the source text TIA Portal generates for SCL, STL and DB blocks and for PLC data types (`format: "auto"`, the default). LAD, FBD and GRAPH blocks, and blocks whose source cannot be generated, return SimaticML. `format: "xml"` always returns SimaticML.
 - **Large imports from files**: `tia_import_block`, `tia_import_scl_block` and `tia_import_plc_type` take either the inline text or a server-local `file_path`. `tia_import_scl_block` has a `backup` parameter: an inconsistent block is compiled once before the backup, and the import stops if it stays inconsistent.
-- **OB attributes**: `tia_set_block_attribute` sets `CyclicTime`, `PhaseOffset` or `PriorityNumber` of an OB in place, with an explicit unit (`ms` or `us`) and read-back. `tia_import_block` warns about OB cycle times that look like milliseconds written as microseconds.
+- **OB attributes**: `tia_set_block_attribute` sets `CyclicTime`, `PhaseOffset` or `PriorityNumber` of an OB in place, with an explicit unit (`ms` or `us`) and read-back. The unit follows the CPU: microseconds on S7-1500 and S7-1200 G2, milliseconds on the classic S7-1200. `tia_import_block` warns about OB cycle times in the wrong unit for the target CPU.
 - **Data Types & Tags**: Author User Data Types (`tia_list_plc_types`, `tia_import_plc_type`), rename or delete them (`tia_rename_plc_type`, `tia_delete_plc_type`), and manage tag tables (`tia_list_tag_tables`, `tia_get_tags`).
 - **Native Diagnostics**: Compile software containers via `ICompilable` and return exact error messages, line numbers, and warnings (`tia_compile`). When nothing needed compiling, the result says so (`UpToDate`, `Note`). `tia_get_compile_state` lists the consistency and compile dates of every block and data type without compiling.
 
@@ -906,6 +906,10 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 ---
 
 ## Version History & Bug Fixes
+
+### [v2.14.1] - 2026-11-30
+* #14: OB `CyclicTime` and `PhaseOffset` now use the unit of the target CPU. Openness stores them in milliseconds on the classic S7-1200 and in microseconds on S7-1500 and S7-1200 G2; 2.14.0 assumed microseconds everywhere, so on S7-1200 `tia_set_block_attribute` wrote 100000 for 100 ms and TIA rejected it. The CPU family is read from the CPU's order number (the generation digit tells classic S7-1200 from G2). `tia_set_block_attribute` converts `ms`/`us` to that unit and refuses time values when the family cannot be determined; `tia_import_block` warnings and read-back and `tia_get_block_attributes` (`Unit`, `ValueMs`) use the same unit.
+* Updated the reported MCP server version and assembly metadata to v2.14.1.
 
 ### [v2.14.0] - 2026-11-27
 * #3: Non-ASCII text (ä, ö, å, °) is no longer corrupted. Stdio requests are read as UTF-8, HTTP requests as UTF-8 unless `Content-Type` names another known charset, `tia_import_scl_block` writes its temporary source as UTF-8 with BOM, and the HMI text tools decode numeric references such as `&#196;`.

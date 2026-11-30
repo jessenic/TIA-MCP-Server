@@ -257,7 +257,7 @@ namespace TiaOpennessMcp.Tools
 
             // 13. tia_import_block
             Register("tia_import_block", "Import or update a PLC block from SimaticML XML, given inline (xml_content) or as a server-local .xml file (file_path, preferred for large blocks). " +
-                "OB attributes CyclicTime and PhaseOffset in SimaticML are microseconds (100 ms = <CyclicTime>100000</CyclicTime>); there is no 'PhaseShift' attribute. " +
+                "OB attributes CyclicTime and PhaseOffset in SimaticML are microseconds on S7-1500 and S7-1200 G2 (100 ms = <CyclicTime>100000</CyclicTime>) and milliseconds on the classic S7-1200 (100 ms = <CyclicTime>100</CyclicTime>); the target CPU decides which. There is no 'PhaseShift' attribute. " +
                 "The XML is imported unchanged; suspicious OB settings are listed as warnings after the result text, and the cycle settings TIA stored for imported cyclic interrupt OBs are read back.",
                 schema =>
                 {
@@ -2015,7 +2015,7 @@ namespace TiaOpennessMcp.Tools
                 });
 
             Register("tia_get_block_attributes", "Read the verified PLC block attributes IsConsistent and IsKnowHowProtected for one exact block. " +
-                "For an OB also SecondaryType, CyclicTime and PhaseOffset (microseconds, with Unit 'us' and ValueMs), PriorityNumber and the read-only CyclicApplicationCycleTime; an attribute the OB does not have is reported with Status 'not_supported'.",
+                "For an OB also SecondaryType, CyclicTime and PhaseOffset (in the CPU's unit: Unit 'ms' on the classic S7-1200, 'us' on S7-1500 and S7-1200 G2, null if the CPU family is unknown; ValueMs is always milliseconds), PriorityNumber and the read-only CyclicApplicationCycleTime; an attribute the OB does not have is reported with Status 'not_supported'.",
                 schema =>
                 {
                     schema.Properties["block_name"] = new ToolProperty { Type = "string", Description = "Exact PLC block name." };

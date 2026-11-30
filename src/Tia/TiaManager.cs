@@ -616,7 +616,8 @@ namespace TiaOpennessMcp.Tia
                 try { xmlToInspect = File.ReadAllText(sourceFilePath); }
                 catch (Exception readException) when (readException is IOException || readException is UnauthorizedAccessException) { xmlToInspect = null; }
             }
-            List<string> attributeWarnings = InspectSimaticMlBlockAttributes(xmlToInspect);
+            string? obTimeUnit = GetObTimeUnit(plc);
+            List<string> attributeWarnings = InspectSimaticMlBlockAttributes(xmlToInspect, obTimeUnit);
             string tempFile = Path.Combine(Path.GetTempPath(), $"tia_import_{Guid.NewGuid():N}.xml");
             try
             {
@@ -639,7 +640,7 @@ namespace TiaOpennessMcp.Tia
                 string message = first != null
                     ? $"Successfully imported block '{first.Name}' (Number {first.Number}, Language {first.ProgrammingLanguage}){fromFile}. Total imported: {importedBlocks.Count}."
                     : $"Successfully imported block(s){fromFile}.";
-                return AppendImportNotes(message, DescribeImportedObAttributes(importedBlocks), attributeWarnings);
+                return AppendImportNotes(message, DescribeImportedObAttributes(importedBlocks, obTimeUnit), attributeWarnings);
             }
             finally
             {

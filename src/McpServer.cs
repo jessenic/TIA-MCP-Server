@@ -117,7 +117,7 @@ namespace TiaOpennessMcp
                         ServerInfo = new ServerInfo
                         {
                             Name = "tia-portal-openness-v21",
-                            Version = "2.14.0"
+                            Version = "2.14.1"
                         },
                         Capabilities = new ServerCapabilities
                         {

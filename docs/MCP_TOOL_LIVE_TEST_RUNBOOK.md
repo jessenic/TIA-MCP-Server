@@ -268,7 +268,7 @@ disposable project copy before relying on them:
 - #4, #10: `hmi_delete_tag` and `hmi_rename_tag` on a referenced tag (alarm trigger, dynamization, script, logging tag); check which references TIA updates and whether a logged tag reports `referenced`.
 - #5, #6, #7, #8: `hmi_import_json` of an unchanged export with Singlebit items and `WindowFlags`; an item that has only `props`; `zOrder: "require"` on a screen with new items.
 - #11, #12, #13: `tia_rename_block`, `tia_rename_plc_type` (also to a system block name: expect `collision`), `tia_delete_plc_type` on a used UDT, an SCL replace over an inconsistent block, imports through `file_path`.
-- #14: `tia_set_block_attribute` on a cyclic interrupt OB; whether TIA lists `CyclicTime` as writable.
+- #14: `tia_set_block_attribute` on a cyclic interrupt OB; whether TIA lists `CyclicTime` as writable. Since v2.14.1 also on a classic S7-1200 (100 ms is written as `100`) and, if available, an S7-1200 G2 (written as `100000`).
 - #15: `hmi_update_screen_item` with `Font.Size`, `Text`, `Enabled` and `Screen`.
 - #16, #18: `tia_get_block_code` source for SCL, DB, STL and a UDT; `tia_compile` twice (`UpToDate` on the second call); `tia_get_compile_state`.
 - #17, #19: `hmi_compile` with and without `target_name` (read `CompiledObject`, and check that a script error is reported); `hmi_set_start_screen` persists after save and reopen.

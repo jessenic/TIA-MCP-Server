@@ -5,20 +5,82 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using Siemens.Engineering;
+using Siemens.Engineering.HW;
+using Siemens.Engineering.SW;
 using Siemens.Engineering.SW.Blocks;
 
 namespace TiaOpennessMcp.Tia
 {
     // OB attributes (cyclic interrupt interval, phase offset, priority): import warnings, read and in-place write.
-    // In SimaticML and Openness the OB attributes CyclicTime and PhaseOffset are Int32 microseconds
-    // (Openness default CyclicTime 100000 = 100 ms); the TIA editor shows the interval in milliseconds.
+    // The unit of the OB attributes CyclicTime and PhaseOffset (Int32 in SimaticML and Openness) depends on the CPU family:
+    // microseconds on S7-1500 and S7-1200 G2 (default CyclicTime 100000 = 100 ms) and milliseconds on the classic S7-1200
+    // (default 100 = 100 ms), per the Openness manual table "OB specific attributes" and the S7-1200 G2 comparison table.
+    // The API unit is "us", "ms", or null when the family is unknown.
     public partial class TiaManager
     {
         internal static readonly string[] SettableBlockAttributes = { "CyclicTime", "PhaseOffset", "PriorityNumber" };
-        private const long MaxCyclicTimeMicroseconds = 60000L * 1000L;
+        private const long MaxCyclicTimeMilliseconds = 60000L;
+
+        private const string UnknownTimeUnitNote =
+            "the CPU family of the target PLC could not be determined from its order number (CyclicTime and PhaseOffset are milliseconds on S7-1200 and microseconds on S7-1200 G2 and S7-1500)";
+
+        // Maps a CPU type identifier ("OrderNumber:6ES7 214-1AG40-0XB0/V4.6") to the OB time unit. Only the classic S7-1200
+        // (6ES7 21x-1xx30/40, SIPLUS 6AG1/6AG2, firmware V2..V4) uses milliseconds. The S7-1200 G2 (6ES7 21x-1xx50, firmware V1.x)
+        // uses microseconds ("Functional description of S7-1200 G2 CPUs > Comparison with S7-1200 CPUs"), as do S7-1500,
+        // ET 200SP/ET 200pro CPUs and software controllers. Returns null when the type identifier is not an order number.
+        internal static string? ObTimeUnitFromTypeIdentifier(string? typeIdentifier)
+        {
+            string text = (typeIdentifier ?? "").Replace(" ", "").ToUpperInvariant();
+            const string prefix = "ORDERNUMBER:";
+            int index = text.IndexOf(prefix, StringComparison.Ordinal);
+            if (index < 0)
+                return null;
+            string order = text.Substring(index + prefix.Length);
+            if (order.Length == 0)
+                return null;
+
+            bool s71200Family = (order.StartsWith("6ES72", StringComparison.Ordinal) ||
+                                 order.StartsWith("6AG12", StringComparison.Ordinal) ||
+                                 order.StartsWith("6AG22", StringComparison.Ordinal));
+            if (!s71200Family)
+                return "us";
+
+            // Generation digit: the fourth character of the middle block ('4' in 1AG40, '5' in 1AH50).
+            int slash = order.IndexOf('/');
+            string orderPart = slash >= 0 ? order.Substring(0, slash) : order;
+            string[] blocks = orderPart.Split('-');
+            if (blocks.Length >= 2 && blocks[1].Length >= 4 && char.IsDigit(blocks[1][3]))
+                return blocks[1][3] >= '5' ? "us" : "ms";
+
+            // Unspecified CPU (placeholders such as 6ES7 2XX-XXXXX-XXXX): decide by firmware, V1.x = G2, V2..V4 = classic.
+            string firmware = slash >= 0 ? order.Substring(slash + 1) : "";
+            if (firmware.StartsWith("V1.", StringComparison.Ordinal))
+                return "us";
+            if (firmware.StartsWith("V2.", StringComparison.Ordinal) || firmware.StartsWith("V3.", StringComparison.Ordinal) ||
+                firmware.StartsWith("V4.", StringComparison.Ordinal))
+                return "ms";
+            return null;
+        }
+
+        // The OB time unit of the CPU that owns this PLC software (its DeviceItem type identifier); null when unknown.
+        internal static string? GetObTimeUnit(PlcSoftware plc)
+        {
+            try
+            {
+                IEngineeringInstance? current = plc;
+                while (current != null && !(current is DeviceItem))
+                    current = current.Parent as IEngineeringInstance;
+                return current is DeviceItem item ? ObTimeUnitFromTypeIdentifier(item.TypeIdentifier) : null;
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                return null;
+            }
+        }
 
         // Pure check of a SimaticML document before tia_import_block. Never throws; malformed XML gives no warnings.
-        internal static List<string> InspectSimaticMlBlockAttributes(string? xml)
+        // apiTimeUnit is the OB time unit of the target CPU ("ms", "us", or null when unknown).
+        internal static List<string> InspectSimaticMlBlockAttributes(string? xml, string? apiTimeUnit)
         {
             var warnings = new List<string>();
             if (string.IsNullOrWhiteSpace(xml))
@@ -33,6 +95,10 @@ namespace TiaOpennessMcp.Tia
             {
                 return warnings;
             }
+
+            string unitWord = apiTimeUnit == "ms" ? "milliseconds on S7-1200"
+                : apiTimeUnit == "us" ? "microseconds on S7-1500 and S7-1200 G2"
+                : "milliseconds on S7-1200, microseconds on S7-1200 G2 and S7-1500";
 
             foreach (XElement ob in document.Descendants().Where(e => e.Name.LocalName == "SW.Blocks.OB"))
             {
@@ -53,28 +119,47 @@ namespace TiaOpennessMcp.Tia
                 long? cyclicTime = ParseLong(Read("CyclicTime"));
                 long? phaseOffset = ParseLong(Read("PhaseOffset"));
 
-                if (cyclic && cyclicTime.HasValue && cyclicTime.Value < 1000)
+                if (cyclic && cyclicTime.HasValue)
                 {
-                    warnings.Add($"{label}: CyclicTime is in microseconds; {FormatMicroseconds(cyclicTime.Value)} is below the 1 ms minimum " +
-                                 "of the TIA Interval setting (1..60000 ms), so compiling fails with 'Interval: The value must be between 1 and 60000'. For 100 ms use <CyclicTime>100000</CyclicTime>.");
-                }
-                else if (cyclic && cyclicTime.HasValue && cyclicTime.Value % 1000 != 0)
-                {
-                    warnings.Add($"{label}: CyclicTime {FormatMicroseconds(cyclicTime.Value)} is not a whole number of milliseconds; S7-1200 accepts only whole milliseconds.");
+                    long v = cyclicTime.Value;
+                    if (apiTimeUnit == "us" && v < 1000)
+                    {
+                        string hint = v >= 1
+                            ? $"For {v} ms use <CyclicTime>{v * 1000}</CyclicTime>."
+                            : "For 100 ms use <CyclicTime>100000</CyclicTime>.";
+                        warnings.Add($"{label}: on this CPU CyclicTime is in microseconds; {FormatObTime(v, apiTimeUnit)} is below the 1 ms minimum " +
+                                     "of the TIA Interval setting (1..60000 ms), so compiling fails with 'Interval: The value must be between 1 and 60000'. " + hint);
+                    }
+                    else if (apiTimeUnit == "us" && v % 1000 != 0)
+                    {
+                        warnings.Add($"{label}: CyclicTime {FormatObTime(v, apiTimeUnit)} is not a whole number of milliseconds.");
+                    }
+                    else if (apiTimeUnit == "ms" && (v < 1 || v > MaxCyclicTimeMilliseconds))
+                    {
+                        string hint = v > MaxCyclicTimeMilliseconds && v % 1000 == 0 && v / 1000 <= MaxCyclicTimeMilliseconds
+                            ? $" The value looks like microseconds (S7-1500 / S7-1200 G2 style); for {v / 1000} ms use <CyclicTime>{v / 1000}</CyclicTime>."
+                            : "";
+                        warnings.Add($"{label}: on S7-1200 CyclicTime is in milliseconds; {FormatObTime(v, apiTimeUnit)} is outside 1..60000 ms, " +
+                                     "so TIA rejects it ('The value must be between 1 and 60000')." + hint);
+                    }
+                    else if (apiTimeUnit == null)
+                    {
+                        warnings.Add($"{label}: CyclicTime {v} was not checked because {UnknownTimeUnitNote}.");
+                    }
                 }
 
                 if (Has("PhaseShift"))
                 {
-                    warnings.Add($"{label}: OBs have no attribute 'PhaseShift'; the phase shift of a cyclic interrupt OB is 'PhaseOffset' (microseconds).");
+                    warnings.Add($"{label}: OBs have no attribute 'PhaseShift'; the phase shift of a cyclic interrupt OB is 'PhaseOffset' ({unitWord}).");
                 }
                 if (Has("CyclicApplicationCycleTime"))
                 {
-                    warnings.Add($"{label}: 'CyclicApplicationCycleTime' is read-only and is not the cyclic interrupt interval; set 'CyclicTime' (microseconds).");
+                    warnings.Add($"{label}: 'CyclicApplicationCycleTime' is read-only and is not the cyclic interrupt interval; set 'CyclicTime' ({unitWord}).");
                 }
 
                 if (cyclicTime.HasValue && phaseOffset.HasValue && phaseOffset.Value >= cyclicTime.Value)
                 {
-                    warnings.Add($"{label}: PhaseOffset {FormatMicroseconds(phaseOffset.Value)} must be smaller than CyclicTime {FormatMicroseconds(cyclicTime.Value)}.");
+                    warnings.Add($"{label}: PhaseOffset {FormatObTime(phaseOffset.Value, apiTimeUnit)} must be smaller than CyclicTime {FormatObTime(cyclicTime.Value, apiTimeUnit)}.");
                 }
 
                 long? number = ParseLong(numberText);
@@ -88,19 +173,11 @@ namespace TiaOpennessMcp.Tia
             return warnings;
         }
 
-        // Validates one tia_set_block_attribute request and converts the value to the API unit (Int32; microseconds for times).
-        internal static bool TryNormalizeBlockAttributeRequest(
-            string? attributeName,
-            long value,
-            string? unit,
-            out string canonicalName,
-            out int apiValue,
-            out string error)
+        // Checks the attribute name of a tia_set_block_attribute request; needs no PLC.
+        internal static bool TryResolveSettableBlockAttribute(string? attributeName, out string canonicalName, out string error)
         {
             canonicalName = "";
-            apiValue = 0;
             error = "";
-
             string? match = SettableBlockAttributes.FirstOrDefault(
                 name => string.Equals(name, (attributeName ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
             if (match == null)
@@ -110,19 +187,66 @@ namespace TiaOpennessMcp.Tia
                 return false;
             }
             canonicalName = match;
+            return true;
+        }
 
-            if (!TryConvertBlockAttributeValue(canonicalName, value, unit, out long converted, out error))
-                return false;
-
-            if (canonicalName == "CyclicTime" && (converted < 1 || converted > MaxCyclicTimeMicroseconds))
+        // Checks the unit rules that do not depend on the CPU, so argument errors are reported before the PLC lookup.
+        internal static bool TryCheckBlockAttributeUnit(string canonicalName, long value, string? unit, out string error)
+        {
+            error = "";
+            string normalizedUnit = NormalizeUnit(unit);
+            if (canonicalName == "CyclicTime" || canonicalName == "PhaseOffset")
             {
-                error = $"CyclicTime must be 1..60000 ms (1..{MaxCyclicTimeMicroseconds} us); got {value} {NormalizeUnit(unit)}.";
+                if (normalizedUnit != "ms" && normalizedUnit != "us")
+                {
+                    error = $"{canonicalName} needs unit 'ms' or 'us'; the value is converted to the CPU's unit (milliseconds on S7-1200, microseconds on S7-1200 G2 and S7-1500).";
+                    return false;
+                }
+                return true;
+            }
+            if (normalizedUnit.Length > 0)
+            {
+                error = $"{canonicalName} has no unit; omit 'unit'.";
                 return false;
             }
-            if (canonicalName == "PhaseOffset" && (converted < 0 || converted > MaxCyclicTimeMicroseconds))
+            if (canonicalName == "PriorityNumber" && (value < 1 || value > int.MaxValue))
             {
-                error = $"PhaseOffset must be 0..60000 ms (0..{MaxCyclicTimeMicroseconds} us); got {value} {NormalizeUnit(unit)}.";
+                error = "PriorityNumber must be a positive integer; TIA Portal checks the range the CPU allows.";
                 return false;
+            }
+            return true;
+        }
+
+        // Validates one tia_set_block_attribute request and converts the value to the CPU's API unit
+        // (Int32; apiTimeUnit "us" on S7-1500, "ms" on S7-1200; null = unknown, which refuses time attributes).
+        internal static bool TryNormalizeBlockAttributeRequest(
+            string? attributeName,
+            long value,
+            string? unit,
+            string? apiTimeUnit,
+            out string canonicalName,
+            out int apiValue,
+            out string error)
+        {
+            apiValue = 0;
+            if (!TryResolveSettableBlockAttribute(attributeName, out canonicalName, out error))
+                return false;
+
+            if (!TryConvertBlockAttributeValue(canonicalName, value, unit, apiTimeUnit, out long converted, out error))
+                return false;
+
+            if (canonicalName == "CyclicTime" || canonicalName == "PhaseOffset")
+            {
+                long perMs = apiTimeUnit == "us" ? 1000L : 1L;
+                long min = canonicalName == "CyclicTime" ? 1 : 0;
+                long max = MaxCyclicTimeMilliseconds * perMs;
+                if (converted < min || converted > max)
+                {
+                    error = $"{canonicalName} must be {min}..60000 ms" +
+                            (apiTimeUnit == "us" ? $" ({min}..{max} us)" : "") +
+                            $"; got {value} {NormalizeUnit(unit)}.";
+                    return false;
+                }
             }
             if (canonicalName == "PriorityNumber" && (converted < 1 || converted > int.MaxValue))
             {
@@ -134,8 +258,9 @@ namespace TiaOpennessMcp.Tia
             return true;
         }
 
-        // Converts a value given in the request unit to the API unit, without range checks (used for expected_current_value too).
-        internal static bool TryConvertBlockAttributeValue(string canonicalName, long value, string? unit, out long converted, out string error)
+        // Converts a value given in the request unit to the CPU's API unit, without range checks
+        // (used for expected_current_value too).
+        internal static bool TryConvertBlockAttributeValue(string canonicalName, long value, string? unit, string? apiTimeUnit, out long converted, out string error)
         {
             converted = 0;
             error = "";
@@ -145,10 +270,19 @@ namespace TiaOpennessMcp.Tia
             {
                 if (normalizedUnit != "ms" && normalizedUnit != "us")
                 {
-                    error = $"{canonicalName} needs unit 'ms' or 'us' (the API stores microseconds; 100 ms = 100000 us).";
+                    error = $"{canonicalName} needs unit 'ms' or 'us'; the value is converted to the CPU's unit (milliseconds on S7-1200, microseconds on S7-1200 G2 and S7-1500).";
                     return false;
                 }
-                if (normalizedUnit == "ms")
+                if (apiTimeUnit != "ms" && apiTimeUnit != "us")
+                {
+                    error = $"{canonicalName} is not written because {UnknownTimeUnitNote}.";
+                    return false;
+                }
+                if (normalizedUnit == apiTimeUnit)
+                {
+                    converted = value;
+                }
+                else if (normalizedUnit == "ms")
                 {
                     if (value > long.MaxValue / 1000 || value < long.MinValue / 1000)
                     {
@@ -159,7 +293,12 @@ namespace TiaOpennessMcp.Tia
                 }
                 else
                 {
-                    converted = value;
+                    if (value % 1000 != 0)
+                    {
+                        error = $"{canonicalName} on S7-1200 is stored in whole milliseconds; {value} us is not a whole number of milliseconds.";
+                        return false;
+                    }
+                    converted = value / 1000;
                 }
             }
             else
@@ -180,9 +319,22 @@ namespace TiaOpennessMcp.Tia
             return true;
         }
 
-        internal static string FormatMicroseconds(long microseconds)
+        // Formats a CyclicTime or PhaseOffset value stored in the CPU's unit.
+        internal static string FormatObTime(long value, string? apiTimeUnit)
         {
-            return $"{microseconds.ToString(CultureInfo.InvariantCulture)} us ({(microseconds / 1000.0).ToString("0.###", CultureInfo.InvariantCulture)} ms)";
+            string number = value.ToString(CultureInfo.InvariantCulture);
+            if (apiTimeUnit == "us")
+                return $"{number} us ({(value / 1000.0).ToString("0.###", CultureInfo.InvariantCulture)} ms)";
+            if (apiTimeUnit == "ms")
+                return $"{number} ms";
+            return $"{number} (unit unknown: ms on S7-1200, us on S7-1200 G2 and S7-1500)";
+        }
+
+        internal static double? ObTimeToMilliseconds(long value, string? apiTimeUnit)
+        {
+            if (apiTimeUnit == "us") return value / 1000.0;
+            if (apiTimeUnit == "ms") return value;
+            return null;
         }
 
         internal static bool IsCyclicInterruptSecondaryType(string? secondaryType)
@@ -213,7 +365,8 @@ namespace TiaOpennessMcp.Tia
         }
 
         // OB-only attributes added to tia_get_block_attributes. Each one is read on its own; a missing one is 'not_supported'.
-        private static List<PlcMetadataAttribute> ReadObAttributes(OB ob)
+        // CyclicTime and PhaseOffset carry the CPU's unit ('ms' on S7-1200, 'us' on S7-1200 G2 and S7-1500; null when unknown) and ValueMs.
+        private static List<PlcMetadataAttribute> ReadObAttributes(OB ob, string? apiTimeUnit)
         {
             var results = new List<PlcMetadataAttribute>();
 
@@ -236,8 +389,8 @@ namespace TiaOpennessMcp.Tia
                     Name = name,
                     Status = value.HasValue ? "available" : "not_supported",
                     Value = value,
-                    Unit = value.HasValue ? "us" : null,
-                    ValueMs = value.HasValue ? value.Value / 1000.0 : (double?)null
+                    Unit = value.HasValue ? apiTimeUnit : null,
+                    ValueMs = value.HasValue ? ObTimeToMilliseconds(value.Value, apiTimeUnit) : null
                 });
             }
 
@@ -264,7 +417,7 @@ namespace TiaOpennessMcp.Tia
         }
 
         // After tia_import_block: the cycle settings TIA actually stored for each imported cyclic interrupt OB.
-        private static List<string> DescribeImportedObAttributes(IEnumerable<PlcBlock> importedBlocks)
+        private static List<string> DescribeImportedObAttributes(IEnumerable<PlcBlock> importedBlocks, string? apiTimeUnit)
         {
             var lines = new List<string>();
             foreach (PlcBlock block in importedBlocks)
@@ -280,9 +433,9 @@ namespace TiaOpennessMcp.Tia
                 long? cyclicTime = TryReadLongAttribute(ob, "CyclicTime");
                 long? phaseOffset = TryReadLongAttribute(ob, "PhaseOffset");
                 lines.Add($"OB '{ob.Name}' (OB{ob.Number}) read back: CyclicTime " +
-                          (cyclicTime.HasValue ? FormatMicroseconds(cyclicTime.Value) : "not readable") +
+                          (cyclicTime.HasValue ? FormatObTime(cyclicTime.Value, apiTimeUnit) : "not readable") +
                           ", PhaseOffset " +
-                          (phaseOffset.HasValue ? FormatMicroseconds(phaseOffset.Value) : "not readable") + ".");
+                          (phaseOffset.HasValue ? FormatObTime(phaseOffset.Value, apiTimeUnit) : "not readable") + ".");
             }
             return lines;
         }
@@ -318,19 +471,26 @@ namespace TiaOpennessMcp.Tia
                 if (string.IsNullOrWhiteSpace(blockName))
                     return PlcMutationResult.FailureOutcome(operation, "invalid_input", plcName, blockName, targetPath, "block_name is required.");
 
-                if (!TryNormalizeBlockAttributeRequest(attributeName, value, unit, out string name, out int apiValue, out string error))
+                if (!TryResolveSettableBlockAttribute(attributeName, out string name, out string error))
                     return PlcMutationResult.FailureOutcome(operation, "invalid_input", plcName, blockName, targetPath, error);
+                if (!TryCheckBlockAttributeUnit(name, value, unit, out error))
+                    return PlcMutationResult.FailureOutcome(operation, "invalid_input", plcName, blockName, targetPath, error);
+
+                string? requestedGroup = groupPath == null ? null : NormalizePlcMutationGroupPath(groupPath);
+                var plc = ResolveMutationPlc(plcName);
+                string? apiTimeUnit = GetObTimeUnit(plc);
+
+                if (!TryNormalizeBlockAttributeRequest(name, value, unit, apiTimeUnit, out name, out int apiValue, out error))
+                    return PlcMutationResult.FailureOutcome(operation, "invalid_input", plc.Name, blockName, targetPath, error);
 
                 long? expectedApiValue = null;
                 if (expectedCurrentValue.HasValue)
                 {
-                    if (!TryConvertBlockAttributeValue(name, expectedCurrentValue.Value, unit, out long expected, out error))
-                        return PlcMutationResult.FailureOutcome(operation, "invalid_input", plcName, blockName, targetPath, "expected_current_value: " + error);
+                    if (!TryConvertBlockAttributeValue(name, expectedCurrentValue.Value, unit, apiTimeUnit, out long expected, out error))
+                        return PlcMutationResult.FailureOutcome(operation, "invalid_input", plc.Name, blockName, targetPath, "expected_current_value: " + error);
                     expectedApiValue = expected;
                 }
 
-                string? requestedGroup = groupPath == null ? null : NormalizePlcMutationGroupPath(groupPath);
-                var plc = ResolveMutationPlc(plcName);
                 var matches = FindMetadataBlocks(plc.BlockGroup, blockName, requestedGroup);
                 if (matches.Count == 0)
                     return PlcMutationResult.FailureOutcome(operation, "not_found", plc.Name, blockName, targetPath,
@@ -379,7 +539,7 @@ namespace TiaOpennessMcp.Tia
                         $"OB '{block.Name}' has no readable attribute '{name}'.");
 
                 bool time = name != "PriorityNumber";
-                string Show(long v) => time ? FormatMicroseconds(v) : v.ToString(CultureInfo.InvariantCulture);
+                string Show(long v) => time ? FormatObTime(v, apiTimeUnit) : v.ToString(CultureInfo.InvariantCulture);
 
                 if (expectedApiValue.HasValue && expectedApiValue.Value != current.Value)
                     return PlcMutationResult.FailureOutcome(operation, "conflict", plc.Name, block.Name, targetPath,

@@ -53,7 +53,7 @@ The TIA Openness MCP server operates as a persistent daemon process maintaining 
   ```json
   { "file_path": "C:\\Projects\\Plant\\export\\plc\\PLC_1\\blocks\\Main.xml", "overwrite": true }
   ```
-  OB `CyclicTime` and `PhaseOffset` in SimaticML are microseconds (100 ms = `100000`). Read the `Warnings:` lines in the result.
+  OB `CyclicTime` and `PhaseOffset` in SimaticML are microseconds on S7-1500 and S7-1200 G2 (100 ms = `100000`) and milliseconds on the classic S7-1200 (100 ms = `100`). Read the `Warnings:` lines in the result.
 - **`tia_import_scl_block`**: Import a complete `FUNCTION`, `FUNCTION_BLOCK`, `ORGANIZATION_BLOCK`, or `DATA_BLOCK` from `scl_code` or from a UTF-8 `.scl` `file_path`. Same-name blocks are replaced as whole blocks using backup/delete/reimport; import failures attempt to restore the backup. An inconsistent existing block is compiled once first; if it stays inconsistent the import stops without changes. Pass `backup: false` only when losing the old block on a failed import is acceptable. Compilation is enabled by default, and compile errors do not roll back the imported block. The block number can change on replace; the result warns when it does.
 - **`tia_rename_block`** / **`tia_rename_plc_type`**: Rename a block or UDT in place. Do not re-import under a new name; that creates a second object.
 - **`tia_delete_block`** / **`tia_delete_plc_type`**: Delete a program block or a UDT. Users of a deleted UDT become inconsistent; compile afterwards.

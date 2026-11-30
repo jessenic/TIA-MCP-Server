@@ -1,7 +1,7 @@
 # Siemens TIA Portal V21 Openness MCP Server
 ## Complete Skills & Tools Reference Manual
 
-**Version:** 2.14.0
+**Version:** 2.14.1
 **Target Platform:** Siemens TIA Portal V21 (PublicAPI .NET Framework 4.8 x64)  
 **Supported Transports:** HTTP JSON-RPC 2.0, Server-Sent Events (SSE), stdio MCP  
 **Default Endpoints:** `http://localhost:5001/mcp`, `http://localhost:5001/sse`, `http://localhost:5001/status`
@@ -240,7 +240,7 @@ The `tia-portal-openness` skill instructs AI agents on standard operating proced
   - `with_dependencies` *(boolean, optional, default: false)*: Include the blocks and types the block depends on. Such output cannot be passed to `tia_import_scl_block`.
 
 #### 14. `tia_import_block`
-- **Description:** Import or update a block from SimaticML XML. OB `CyclicTime` and `PhaseOffset` are microseconds in SimaticML; suspicious OB settings are listed under `Warnings:` in the text result.
+- **Description:** Import or update a block from SimaticML XML. OB `CyclicTime` and `PhaseOffset` in SimaticML are microseconds on S7-1500 and S7-1200 G2, milliseconds on the classic S7-1200; suspicious OB settings are listed under `Warnings:` in the text result.
 - **Input Parameters:**
   - `xml_content` *(string)*: Complete SimaticML XML string. Give this or `file_path`.
   - `file_path` *(string)*: Fully qualified server-local `.xml` path (at most 50 MiB). Give this or `xml_content`.
@@ -320,7 +320,7 @@ The `tia-portal-openness` skill instructs AI agents on standard operating proced
 
 #### `tia_set_block_attribute`
 - **Description:** Set `CyclicTime`, `PhaseOffset` (cyclic interrupt OBs) or `PriorityNumber` of an OB in place, with read-back. Written only when TIA lists the attribute as writable; otherwise `not_supported`. The project is not compiled or saved.
-- **Input Parameters:** `block_name`, `attribute_name`, `value` *(integer)* (required); `unit` (`"ms"` or `"us"`, required for time values; 100 ms = 100000 us), `expected_current_value`, `plc_name`, `group_path`.
+- **Input Parameters:** `block_name`, `attribute_name`, `value` *(integer)* (required); `unit` (`"ms"` or `"us"`, required for time values; converted to the CPU's unit: 100000 on S7-1500 and S7-1200 G2, 100 on the classic S7-1200 for 100 ms), `expected_current_value`, `plc_name`, `group_path`.
 
 ---
 
@@ -781,7 +781,7 @@ The `plcsim_*` tools support S7-PLCSIM Advanced V8.0 or newer only (S7-1500 and 
 
 ### Additional PLC & HMI Discovery (8 Tools)
 
-- `tia_get_block_info` / `tia_get_block_attributes`: exact PLC block metadata and supported attribute reads; for OBs also the cycle attributes (`CyclicTime` and `PhaseOffset` in microseconds, `PriorityNumber`).
+- `tia_get_block_info` / `tia_get_block_attributes`: exact PLC block metadata and supported attribute reads; for OBs also the cycle attributes (`CyclicTime` and `PhaseOffset` in the CPU's unit, microseconds on S7-1500 and S7-1200 G2, milliseconds on the classic S7-1200, plus `ValueMs`; `PriorityNumber`).
 - `tia_get_tag_table_info`: exact PLC tag-table scope and tag count.
 - `tia_get_type_info` / `tia_get_type_attributes`: exact PLC type metadata and supported consistency read.
 - `tia_get_db_member_attributes`: V21-reported attributes for one exact direct global-DB member; nested paths and inferred datatype fields are not claimed.

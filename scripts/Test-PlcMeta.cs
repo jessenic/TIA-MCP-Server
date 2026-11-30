@@ -79,17 +79,23 @@ internal static class PlcMetaTests
                extra + "</AttributeList></SW.Blocks.OB></Document>";
     }
 
-    private static List<string> Inspect(string xml)
+    // The checks default to S7-1500 (microseconds); pass "ms" for S7-1200 or null for an unknown CPU family.
+    private static List<string> Inspect(string xml, string apiTimeUnit = "us")
     {
-        return (List<string>)Invoke("InspectSimaticMlBlockAttributes", xml);
+        return (List<string>)Invoke("InspectSimaticMlBlockAttributes", xml, apiTimeUnit);
     }
 
     private static bool Normalize(string name, long value, string unit, out int apiValue, out string error)
     {
-        var args = new object[] { name, value, unit, null, null, null };
+        return NormalizeFor("us", name, value, unit, out apiValue, out error);
+    }
+
+    private static bool NormalizeFor(string apiTimeUnit, string name, long value, string unit, out int apiValue, out string error)
+    {
+        var args = new object[] { name, value, unit, apiTimeUnit, null, null, null };
         bool ok = (bool)Invoke("TryNormalizeBlockAttributeRequest", args);
-        apiValue = (int)args[4];
-        error = (string)args[5];
+        apiValue = (int)args[5];
+        error = (string)args[6];
         return ok;
     }
 
@@ -136,6 +142,26 @@ internal static class PlcMetaTests
         Check(Inspect("<Document><SW.Blocks.OB>").Count == 0, "malformed XML gives no warning and does not throw");
         Check(Inspect(null).Count == 0, "null XML gives no warning");
 
+        // S7-1200 stores CyclicTime and PhaseOffset in milliseconds (Openness manual, OB specific attributes).
+        Check(Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>100</CyclicTime><PhaseOffset>10</PhaseOffset>"), "ms").Count == 0,
+            "S7-1200: CyclicTime 100 (ms) with PhaseOffset 10 gives no warning");
+        List<string> us1200 = Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>100000</CyclicTime>"), "ms");
+        Check(us1200.Count == 1 && us1200[0].Contains("S7-1200") && us1200[0].Contains("milliseconds") && us1200[0].Contains("<CyclicTime>100</CyclicTime>"),
+            "S7-1200: CyclicTime 100000 warns and suggests 100");
+        Check(Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>0</CyclicTime>"), "ms").Count == 1, "S7-1200: CyclicTime 0 warns");
+        Check(Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>60000</CyclicTime>"), "ms").Count == 0, "S7-1200: CyclicTime 60000 is the maximum");
+        List<string> phase1200 = Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>100</CyclicTime><PhaseOffset>100</PhaseOffset>"), "ms");
+        Check(phase1200.Count == 1 && phase1200[0].Contains("100 ms"), "S7-1200: PhaseOffset >= CyclicTime is shown in ms");
+        List<string> shift1200 = Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>100</CyclicTime><PhaseShift>0</PhaseShift>"), "ms");
+        Check(shift1200.Count == 1 && shift1200[0].Contains("milliseconds on S7-1200"), "S7-1200: PhaseShift hint names the ms unit");
+        List<string> zero1500 = Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>0</CyclicTime>"));
+        Check(zero1500.Count == 1 && zero1500[0].Contains("<CyclicTime>100000</CyclicTime>") && !zero1500[0].Contains("<CyclicTime>0</CyclicTime>"),
+            "S7-1500: CyclicTime 0 suggests a valid example, not 0");
+        List<string> huge1200 = Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>100000000</CyclicTime>"), "ms");
+        Check(huge1200.Count == 1 && !huge1200[0].Contains("looks like microseconds"), "S7-1200: no microsecond hint when value/1000 is still out of range");
+        List<string> unknown = Inspect(Ob("30", "CyclicInterrupt", "<CyclicTime>100</CyclicTime>"), null);
+        Check(unknown.Count == 1 && unknown[0].Contains("could not be determined"), "unknown CPU family: CyclicTime is reported as unchecked");
+
         int api; string error;
         Check(Normalize("CyclicTime", 100, "ms", out api, out error) && api == 100000, "CyclicTime 100 ms -> 100000 us");
         Check(Normalize("cyclictime", 100000, "us", out api, out error) && api == 100000, "CyclicTime 100000 us, name case-insensitive");
@@ -155,12 +181,65 @@ internal static class PlcMetaTests
         Check(!Normalize("CyclicTime", 3000000000L, "us", out api, out error), "value above Int32 is rejected");
         Check(!Normalize("CyclicTime", long.MaxValue, "ms", out api, out error), "ms overflow is rejected");
 
-        var convertArgs = new object[] { "CyclicTime", 100L, "us", null, null };
-        Check((bool)Invoke("TryConvertBlockAttributeValue", convertArgs) && (long)convertArgs[3] == 100L,
+        var convertArgs = new object[] { "CyclicTime", 100L, "us", "us", null, null };
+        Check((bool)Invoke("TryConvertBlockAttributeValue", convertArgs) && (long)convertArgs[4] == 100L,
             "expected_current_value 100 us converts without range check");
 
-        Check((string)Invoke("FormatMicroseconds", 100L) == "100 us (0.1 ms)", "FormatMicroseconds 100");
-        Check((string)Invoke("FormatMicroseconds", 100000L) == "100000 us (100 ms)", "FormatMicroseconds 100000");
+        // S7-1200: the API unit is milliseconds.
+        Check(NormalizeFor("ms", "CyclicTime", 100, "ms", out api, out error) && api == 100, "S7-1200: CyclicTime 100 ms -> 100");
+        Check(NormalizeFor("ms", "CyclicTime", 100000, "us", out api, out error) && api == 100, "S7-1200: CyclicTime 100000 us -> 100");
+        Check(!NormalizeFor("ms", "CyclicTime", 100500, "us", out api, out error) && error.Contains("whole milliseconds"),
+            "S7-1200: a us value that is not whole ms is rejected");
+        Check(NormalizeFor("ms", "CyclicTime", 60000, "ms", out api, out error) && api == 60000, "S7-1200: CyclicTime 60000 ms is the maximum");
+        Check(!NormalizeFor("ms", "CyclicTime", 60001, "ms", out api, out error) && !error.Contains(" us)"), "S7-1200: CyclicTime 60001 ms is rejected");
+        Check(!NormalizeFor("ms", "CyclicTime", 0, "ms", out api, out error), "S7-1200: CyclicTime 0 ms is rejected");
+        Check(NormalizeFor("ms", "PhaseOffset", 10, "ms", out api, out error) && api == 10, "S7-1200: PhaseOffset 10 ms -> 10");
+        Check(NormalizeFor("ms", "PriorityNumber", 9, null, out api, out error) && api == 9, "S7-1200: PriorityNumber is unit-free");
+        var convert1200 = new object[] { "CyclicTime", 100L, "ms", "ms", null, null };
+        Check((bool)Invoke("TryConvertBlockAttributeValue", convert1200) && (long)convert1200[4] == 100L,
+            "S7-1200: expected_current_value 100 ms stays 100");
+
+        // Unit rules checked before the PLC lookup.
+        var unitArgs = new object[] { "CyclicTime", 100L, null, null };
+        Check(!(bool)Invoke("TryCheckBlockAttributeUnit", unitArgs) && ((string)unitArgs[3]).Contains("unit"), "pre-check: CyclicTime without unit");
+        unitArgs = new object[] { "PhaseOffset", 10L, "ms", null };
+        Check((bool)Invoke("TryCheckBlockAttributeUnit", unitArgs), "pre-check: PhaseOffset in ms is fine");
+        unitArgs = new object[] { "PriorityNumber", 9L, "ms", null };
+        Check(!(bool)Invoke("TryCheckBlockAttributeUnit", unitArgs), "pre-check: PriorityNumber with unit");
+        unitArgs = new object[] { "PriorityNumber", 0L, null, null };
+        Check(!(bool)Invoke("TryCheckBlockAttributeUnit", unitArgs), "pre-check: PriorityNumber 0");
+
+        // Unknown CPU family: time values are refused, PriorityNumber still works.
+        Check(!NormalizeFor(null, "CyclicTime", 100, "ms", out api, out error) && error.Contains("could not be determined"),
+            "unknown CPU family: CyclicTime is refused");
+        Check(NormalizeFor(null, "PriorityNumber", 9, null, out api, out error) && api == 9, "unknown CPU family: PriorityNumber is allowed");
+
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 214-1AG40-0XB0/V4.6") == "ms", "CPU 1214C -> ms");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 212-1AG50-0XB0/V1.0") == "us", "S7-1200 G2 CPU 1212C -> us");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 214-1AH50-0XB0/V1.0") == "us", "S7-1200 G2 CPU 1214C -> us");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 214-1AF50-0XB0/V1.0") == "us", "S7-1200 G2 F-CPU -> us");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 214-1HF40-0XB0/V4.6") == "ms", "classic S7-1200 F-CPU -> ms");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 211-1BE31-0XB0/V3.0") == "ms", "older S7-1200 (generation 3) -> ms");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 2XX-XXXXX-XXXX/V4.6") == "ms", "unspecified S7-1200 V4.6 -> ms");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 2XX-XXXXX-XXXX/V1.0") == "us", "unspecified S7-1200 G2 V1.0 -> us");
+        Check(Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 2XX-XXXXX-XXXX") == null, "unspecified S7-1200 without firmware -> unknown");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 518-4AX00-1AC0/V3.1") == "us", "CPU 1518 MFP -> us");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6AG4 104-4AA00-0AA0/V30.0") == "us", "other order numbers keep microseconds as in v2.14.0");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6AG1 214-1AG40-2XB0/V4.6") == "ms", "SIPLUS S7-1200 -> ms");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 516-3AN02-0AB0/V3.1") == "us", "CPU 1516-3 PN/DP -> us");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 510-1DJ01-0AB0/V3.1") == "us", "ET 200SP CPU -> us");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7 672-7AC01-0YA0/V21.9") == "us", "software controller -> us");
+        Check((string)Invoke("ObTimeUnitFromTypeIdentifier", "OrderNumber:6ES7214-1AG40-0XB0/V4.6") == "ms", "order number without space");
+        Check(Invoke("ObTimeUnitFromTypeIdentifier", "GSD:GSDML-V2.4-X.XML/DAP/1") == null, "GSD device -> unknown");
+        Check(Invoke("ObTimeUnitFromTypeIdentifier", new object[] { null }) == null, "null type identifier -> unknown");
+
+        Check((string)Invoke("FormatObTime", 100L, "us") == "100 us (0.1 ms)", "FormatObTime 100 us");
+        Check((string)Invoke("FormatObTime", 100000L, "us") == "100000 us (100 ms)", "FormatObTime 100000 us");
+        Check((string)Invoke("FormatObTime", 100L, "ms") == "100 ms", "FormatObTime 100 ms");
+        Check(((string)Invoke("FormatObTime", 100L, null)).Contains("unit unknown"), "FormatObTime unknown unit");
+        Check((double?)Invoke("ObTimeToMilliseconds", 100L, "ms") == 100.0, "ValueMs on S7-1200");
+        Check((double?)Invoke("ObTimeToMilliseconds", 100000L, "us") == 100.0, "ValueMs on S7-1500");
+        Check(Invoke("ObTimeToMilliseconds", 100L, null) == null, "ValueMs unknown unit");
         Check((bool)Invoke("IsCyclicInterruptSecondaryType", "cyclicinterrupt"), "SecondaryType compare is case-insensitive");
         Check(!(bool)Invoke("IsCyclicInterruptSecondaryType", new object[] { null }), "null SecondaryType is not cyclic");
 

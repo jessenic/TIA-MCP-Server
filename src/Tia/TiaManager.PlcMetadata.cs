@@ -65,7 +65,7 @@ namespace TiaOpennessMcp.Tia
 
             var attributes = ReadKnownAttributes(location.Block, "IsConsistent", "IsKnowHowProtected");
             if (location.Block is OB ob)
-                attributes.AddRange(ReadObAttributes(ob));
+                attributes.AddRange(ReadObAttributes(ob, GetObTimeUnit(plc)));
 
             return new PlcKnownAttributesResult
             {

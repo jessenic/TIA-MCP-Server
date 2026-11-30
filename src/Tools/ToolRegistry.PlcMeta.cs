@@ -12,7 +12,7 @@ namespace TiaOpennessMcp.Tools
         {
             Register("tia_set_block_attribute",
                 "Set one allow-listed attribute of an OB in place (PlcBlock.SetAttribute; the block is not deleted or re-imported): CyclicTime (cyclic interrupt interval) and PhaseOffset of a cyclic interrupt OB, or PriorityNumber. " +
-                "Time values need an explicit unit 'ms' or 'us'; Openness and SimaticML store microseconds (100 ms = 100000 us). " +
+                "Time values need an explicit unit 'ms' or 'us' and are converted to the CPU's unit: Openness stores microseconds on S7-1500 and S7-1200 G2 (100 ms = 100000) and milliseconds on the classic S7-1200 (100 ms = 100); a 'us' value for the classic S7-1200 must be whole milliseconds. If the CPU family cannot be determined from its order number, time values are refused. " +
                 "expected_current_value (same unit) makes the call fail with 'conflict' when the current value differs. The attribute is written only when TIA Portal lists it as writable for that OB (otherwise status 'not_supported'). The new value is read back; the project is not compiled or saved. F-CPU safety OBs are not supported.",
                 schema =>
                 {
