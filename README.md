@@ -4,7 +4,7 @@
 [![Simulation](https://img.shields.io/badge/Simulation-S7--PLCSIM%20Advanced%20V8.0-008080.svg)](https://support.industry.siemens.com)
 [![Protocol](https://img.shields.io/badge/MCP-2024--11--05-blue.svg)](https://modelcontextprotocol.io)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.8%20x64-512BD4.svg)](https://dotnet.microsoft.com)
-[![Version](https://img.shields.io/badge/Version-v2.15.0-blue.svg)](#version-history--bug-fixes)
+[![Version](https://img.shields.io/badge/Version-v2.16.0-blue.svg)](#version-history--bug-fixes)
 [![Tools](https://img.shields.io/badge/Tools-160%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-160-tools)
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
@@ -926,7 +926,7 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 
 ## Version History & Bug Fixes
 
-### [Unreleased]
+### [v2.16.0] - 2026-12-18
 * #24: SIMATIC SD imports with LF line breaks no longer grow. TIA Portal kept the 8-space export indentation of `NETWORK` code lines when the text had LF line breaks, so each round trip added indentation. `tia_import_block` and `tia_import_plc_type` now write `sd_code`, `sd_resources` and `file_path` `.s7dcl`/`.s7res` files as UTF-8 with BOM and CRLF line breaks; `tia_import_scl_block` writes its temporary `.scl` file with CRLF too. A `file_path` `.s7dcl` or `.s7res` without a BOM must be valid UTF-8; before, a `.s7res` in another encoding was passed to TIA Portal as it was.
 * #24: After an OB import from SIMATIC SD the result said OB1 while `Main` is OB1. TIA Portal keeps the imported OB at number 1 until the PLC is compiled and then gives it a free number (OB123), so the result now says the number is assigned at the next compile and warns; run `tia_compile` and read the number with `tia_list_blocks`.
 * #24: `hmi_import_json` checks numeric property ranges while it plans the import, also in a dry run, so a value such as `HmiTextBox` `Width` `-50` is rejected before anything changes. The message is in English whatever the Windows language and names the item, property, value, type and range, for example `Item 'Screen_1/Text_1' (HmiTextBox): Value -50 is out of range for 'Width' (UInt32): expected an integer from 0 to 4294967295.` `hmi_patch_json` and `hmi_update_screen_item` use the same check. A whole number written as `400.0` or `4e2` gets a message asking for a plain integer.
