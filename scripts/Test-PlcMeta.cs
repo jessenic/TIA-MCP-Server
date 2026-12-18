@@ -3,13 +3,15 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using TiaOpennessMcp.Protocol;
 using TiaOpennessMcp.Tia;
 using TiaOpennessMcp.Tools;
 
 // Offline checks for the PLC metadata tools: OB attribute warnings and setter validation (#14),
-// tia_get_block_code format selection (#16), compile up-to-date detection and compile state (#18).
+// tia_get_block_code format selection (#16), compile up-to-date detection and compile state (#18),
+// SIMATIC SD import line endings, OB number and OB read-back comparison (#24).
 // No TIA Portal or PLCSIM is started or attached.
 internal static class PlcMetaTests
 {
@@ -102,6 +104,8 @@ internal static class PlcMetaTests
     private static void Run()
     {
         ObAttributeChecks();
+        ObReadBackChecks();
+        ImportLineEndingChecks();
         BlockCodeFormatChecks();
         CompileChecks();
         RegistryChecks();
@@ -253,6 +257,160 @@ internal static class PlcMetaTests
         Check(!attributeJson.Contains("Unit") && !attributeJson.Contains("ValueMs"), "attributes without unit keep their old JSON shape");
         string timeJson = JsonSerializer.Serialize(new PlcMetadataAttribute { Name = "CyclicTime", Status = "available", Value = 100000L, Unit = "us", ValueMs = 100 });
         Check(timeJson.Contains("\"Unit\":\"us\"") && timeJson.Contains("\"ValueMs\":100"), "time attributes carry unit and ms");
+    }
+
+    // #24 B and D: the OB number reported after a SIMATIC SD import, and SimaticML CyclicTime/PhaseOffset compared with the read-back.
+    private static void ObReadBackChecks()
+    {
+        var times = (Dictionary<string, long?[]>)Invoke("ReadSimaticMlObTimes",
+            Ob("30", "CyclicInterrupt", "<CyclicTime>100</CyclicTime><PhaseOffset>0</PhaseOffset>"));
+        Check(times.Count == 1 && times.ContainsKey("cyclic INTERRUPT"), "XML OB times are keyed by OB name, case-insensitive");
+        Check(times["Cyclic interrupt"][0] == 100 && times["Cyclic interrupt"][1] == 0, "XML CyclicTime 100 and PhaseOffset 0 are read");
+        times = (Dictionary<string, long?[]>)Invoke("ReadSimaticMlObTimes", Ob("30", "CyclicInterrupt", "<CyclicTime>100000</CyclicTime>"));
+        Check(times["Cyclic interrupt"][0] == 100000 && times["Cyclic interrupt"][1] == null, "a missing PhaseOffset is null");
+        string namespaced = "<Document xmlns=\"urn:x\"><SW.Blocks.OB><AttributeList><Name>OB_Ns</Name><CyclicTime>250</CyclicTime>" +
+                            "<PhaseOffset>5</PhaseOffset></AttributeList></SW.Blocks.OB></Document>";
+        times = (Dictionary<string, long?[]>)Invoke("ReadSimaticMlObTimes", namespaced);
+        Check(times.ContainsKey("OB_Ns") && times["OB_Ns"][0] == 250 && times["OB_Ns"][1] == 5, "namespaced SimaticML is read");
+        Check(((Dictionary<string, long?[]>)Invoke("ReadSimaticMlObTimes", "<Document><broken")).Count == 0, "malformed XML gives no OB times");
+        Check(((Dictionary<string, long?[]>)Invoke("ReadSimaticMlObTimes", new object[] { null })).Count == 0, "null XML gives no OB times");
+
+        // Item D on S7-1200: the XML sets 100 ms, TIA stored 0.
+        var mismatch = (List<string>)Invoke("CompareObReadBack", "OB 'Cyclic interrupt' (OB30)", (long?)100, (long?)0, (long?)0, (long?)0, "ms");
+        Check(mismatch.Count == 1, "a stored CyclicTime that differs from the XML gives one warning");
+        Check(mismatch[0].Contains("OB 'Cyclic interrupt' (OB30)") && mismatch[0].Contains("CyclicTime 100 ms") && mismatch[0].Contains("stored 0 ms"),
+            "the mismatch warning names the OB and both values with the unit");
+        Check(mismatch[0].Contains("tia_set_block_attribute") && mismatch[0].Contains("attribute_name 'CyclicTime' value 100 unit 'ms'"),
+            "the mismatch warning suggests tia_set_block_attribute with value and unit");
+        Check(mismatch[0].Contains("did not apply the value") && !mismatch[0].Contains("order"), "the mismatch warning states what TIA did, not a guess about element order");
+        Check(((List<string>)Invoke("CompareObReadBack", "OB 'X'", (long?)100, (long?)0, (long?)100, (long?)0, "ms")).Count == 0,
+            "equal values give no warning");
+        Check(((List<string>)Invoke("CompareObReadBack", "OB 'X'", null, null, (long?)100, (long?)0, "ms")).Count == 0,
+            "values not set in the XML are not compared");
+        Check(((List<string>)Invoke("CompareObReadBack", "OB 'X'", (long?)100, (long?)10, null, null, "ms")).Count == 0,
+            "values that cannot be read back are not compared");
+
+        var us = (List<string>)Invoke("CompareObReadBack", "OB 'X' (OB30)", (long?)100000, null, (long?)0, null, "us");
+        Check(us.Count == 1 && us[0].Contains("100000 us (100 ms)") && us[0].Contains("value 100 unit 'ms'"),
+            "on S7-1500 the warning shows microseconds and suggests whole milliseconds");
+        var usFraction = (List<string>)Invoke("CompareObReadBack", "OB 'X' (OB30)", (long?)1500, null, (long?)100000, null, "us");
+        Check(usFraction.Count == 1 && usFraction[0].Contains("value 1500 unit 'us'"), "a value that is not whole milliseconds is suggested in us");
+        var phase = (List<string>)Invoke("CompareObReadBack", "OB 'X' (OB30)", (long?)100000, (long?)20000, (long?)100000, (long?)0, "us");
+        Check(phase.Count == 1 && phase[0].Contains("PhaseOffset 20000 us (20 ms)") && phase[0].Contains("attribute_name 'PhaseOffset' value 20 unit 'ms'"),
+            "a PhaseOffset mismatch names PhaseOffset");
+        Check(((List<string>)Invoke("CompareObReadBack", "OB 'X'", (long?)100, (long?)1, (long?)0, (long?)0, "ms")).Count == 2,
+            "CyclicTime and PhaseOffset mismatches give one warning each");
+        var unknown = (List<string>)Invoke("CompareObReadBack", "OB 'X'", (long?)100, null, (long?)0, null, null);
+        Check(unknown.Count == 1 && unknown[0].Contains("unit unknown") && unknown[0].Contains("Set it in TIA Portal"),
+            "with an unknown CPU family the warning says so and does not suggest a unit");
+
+        // Item B: TIA reported OB1 for the imported OB while Main is OB1.
+        var obs = new List<KeyValuePair<string, long>>
+        {
+            new KeyValuePair<string, long>("Main", 1),
+            new KeyValuePair<string, long>("OB_Testi", 1),
+            new KeyValuePair<string, long>("Startup", 100)
+        };
+        string conflict = (string)Invoke("DescribeObNumberConflict", "OB_Testi", 1L, obs);
+        Check(conflict != null && conflict.Contains("OB 'OB_Testi'") && conflict.Contains("OB1") && conflict.Contains("OB 'Main'"),
+            "an OB number also used by another OB is reported with both names");
+        Check(conflict.Contains("tia_compile") && conflict.Contains("tia_list_blocks"), "the number warning says how to check the number");
+        Check(Invoke("DescribeObNumberConflict", "OB_Testi", 123L, obs) == null, "a free OB number gives no warning");
+        Check(Invoke("DescribeObNumberConflict", "ob_testi", 1L,
+            new List<KeyValuePair<string, long>> { new KeyValuePair<string, long>("OB_Testi", 1) }) == null,
+            "the imported OB itself is not a conflict");
+    }
+
+    // #24 A: SIMATIC SD (and SCL source) text is written with CRLF line breaks and a UTF-8 BOM before TIA Portal imports it.
+    private static void ImportLineEndingChecks()
+    {
+        Check(PlcImportDocument.ToCrLf("A\nB\r\nC\rD") == "A\r\nB\r\nC\r\nD", "LF, CRLF and CR all become CRLF");
+        Check(PlcImportDocument.ToCrLf("X") == "X", "no line break is added");
+        Check(PlcImportDocument.ToCrLf("A\r\n") == "A\r\n", "CRLF text is unchanged");
+        Check(PlcImportDocument.ToCrLf("A\n\nB\n") == "A\r\n\r\nB\r\n", "empty lines are kept");
+        Check(PlcImportDocument.ToCrLf("") == "" && PlcImportDocument.ToCrLf(null) == "", "empty and null give empty text");
+
+        string root = Path.Combine(Path.GetTempPath(), "tia-plc-meta-sd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            UTF8Encoding strict = new UTF8Encoding(false, true);
+            string code = "FUNCTION_BLOCK \"FB_Lf\"\nBEGIN\n        NETWORK\n          // Säiliö\nEND_FUNCTION_BLOCK\n";
+            string resources = "texts:\n  a: b\n";
+            string expectedCode = code.Replace("\n", "\r\n");
+            string expectedResources = resources.Replace("\n", "\r\n");
+
+            string inline = Path.Combine(root, "inline");
+            Directory.CreateDirectory(inline);
+            PlcImportDocument.WriteSimaticSdImportFiles(PlcImportDocument.Resolve(code, resources, null, null), inline, "FB_Lf");
+            CheckSdFile(Path.Combine(inline, "FB_Lf.s7dcl"), expectedCode, "inline sd_code");
+            CheckSdFile(Path.Combine(inline, "FB_Lf.s7res"), expectedResources, "inline sd_resources");
+
+            string bomInline = Path.Combine(root, "bominline");
+            Directory.CreateDirectory(bomInline);
+            PlcImportDocument.WriteSimaticSdImportFiles(PlcImportDocument.Resolve("\uFEFF" + code, null, null, null), bomInline, "FB_Lf");
+            CheckSdFile(Path.Combine(bomInline, "FB_Lf.s7dcl"), expectedCode, "inline sd_code with a BOM character");
+            Check(!File.Exists(Path.Combine(bomInline, "FB_Lf.s7res")), "no .s7res is written without sd_resources");
+
+            string lfFile = Path.Combine(root, "FB_FileLf.s7dcl");
+            File.WriteAllBytes(lfFile, strict.GetBytes(code));
+            File.WriteAllBytes(Path.ChangeExtension(lfFile, ".s7res"), strict.GetBytes(resources));
+            string fromLf = Path.Combine(root, "fromlf");
+            Directory.CreateDirectory(fromLf);
+            PlcImportDocument.WriteSimaticSdImportFiles(PlcImportDocument.Resolve(null, null, null, lfFile), fromLf, "FB_FileLf");
+            CheckSdFile(Path.Combine(fromLf, "FB_FileLf.s7dcl"), expectedCode, "file_path .s7dcl with LF");
+            CheckSdFile(Path.Combine(fromLf, "FB_FileLf.s7res"), expectedResources, "file_path .s7res with LF");
+
+            string crlfFile = Path.Combine(root, "FB_FileCrLf.s7dcl");
+            byte[] crlfBytes = new UTF8Encoding(true).GetPreamble().Concat(strict.GetBytes(expectedCode)).ToArray();
+            File.WriteAllBytes(crlfFile, crlfBytes);
+            string fromCrLf = Path.Combine(root, "fromcrlf");
+            Directory.CreateDirectory(fromCrLf);
+            PlcImportDocument.WriteSimaticSdImportFiles(PlcImportDocument.Resolve(null, null, null, crlfFile), fromCrLf, "FB_FileCrLf");
+            Check(File.ReadAllBytes(Path.Combine(fromCrLf, "FB_FileCrLf.s7dcl")).SequenceEqual(crlfBytes),
+                "a CRLF file with BOM is imported byte for byte");
+
+            string utf16File = Path.Combine(root, "FB_Utf16.s7dcl");
+            File.WriteAllText(utf16File, code, new UnicodeEncoding(false, true));
+            string fromUtf16 = Path.Combine(root, "fromutf16");
+            Directory.CreateDirectory(fromUtf16);
+            PlcImportDocument.WriteSimaticSdImportFiles(PlcImportDocument.Resolve(null, null, null, utf16File), fromUtf16, "FB_Utf16");
+            CheckSdFile(Path.Combine(fromUtf16, "FB_Utf16.s7dcl"), expectedCode, "UTF-16 file_path");
+
+            string ansiFile = Path.Combine(root, "FB_Ansi.s7dcl");
+            File.WriteAllBytes(ansiFile, new byte[] { (byte)'F', (byte)'B', 0xE4, (byte)'\n' });
+            string fromAnsi = Path.Combine(root, "fromansi");
+            Directory.CreateDirectory(fromAnsi);
+            Throws<InvalidDataException>(delegate
+            {
+                PlcImportDocument.WriteSimaticSdImportFiles(PlcImportDocument.Resolve(null, null, null, ansiFile), fromAnsi, "FB_Ansi");
+            }, "a file_path that is not valid UTF-8 is rejected");
+
+            string scl = Path.Combine(root, "source.scl");
+            ExternalSourceFile.Write(scl, "FUNCTION_BLOCK \"A\"\n    VAR\n    END_VAR\nEND_FUNCTION_BLOCK\n");
+            CheckSdFile(scl, "FUNCTION_BLOCK \"A\"\r\n    VAR\r\n    END_VAR\r\nEND_FUNCTION_BLOCK\r\n", "tia_import_scl_block source");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    // The file is UTF-8 with exactly one BOM, has only CRLF line breaks and holds the expected text.
+    private static void CheckSdFile(string path, string expected, string what)
+    {
+        Check(File.Exists(path), what + ": file is written");
+        byte[] bytes = File.ReadAllBytes(path);
+        Check(bytes.Length > 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF, what + ": starts with the UTF-8 BOM");
+        Check(!(bytes.Length > 5 && bytes[3] == 0xEF && bytes[4] == 0xBB && bytes[5] == 0xBF), what + ": exactly one BOM");
+        bool crlfOnly = true;
+        for (int i = 3; i < bytes.Length; i++)
+        {
+            if (bytes[i] == (byte)'\n' && bytes[i - 1] != (byte)'\r') crlfOnly = false;
+            if (bytes[i] == (byte)'\r' && (i + 1 >= bytes.Length || bytes[i + 1] != (byte)'\n')) crlfOnly = false;
+        }
+        Check(crlfOnly, what + ": only CRLF line breaks");
+        Check(new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3) == expected, what + ": text after the BOM");
     }
 
     private static void BlockCodeFormatChecks()

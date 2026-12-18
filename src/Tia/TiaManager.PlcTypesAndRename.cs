@@ -109,7 +109,8 @@ namespace TiaOpennessMcp.Tia
                 PlcTypeLocation target = candidates[selection.Index];
                 var scopeNames = allTypes.Select(location => location.Name)
                     .Concat(allBlocks.Select(location => location.Name))
-                    .Concat(CollectSystemObjectNames(plc));
+                    .Concat(CollectSystemObjectNames(plc))
+                    .Concat(CollectTechnologyObjectNames(plc));
                 if (PlcBlockToolLogic.HasRenameCollision(scopeNames, target.Name, newName))
                 {
                     return PlcMutationResult.FailureOutcome(operation, "collision", plc.Name, typeName,
@@ -188,7 +189,8 @@ namespace TiaOpennessMcp.Tia
                 PlcBlockLocation target = candidates[selection.Index];
                 var scopeNames = allBlocks.Select(location => location.Name)
                     .Concat(allTypes.Select(location => location.Name))
-                    .Concat(CollectSystemObjectNames(plc));
+                    .Concat(CollectSystemObjectNames(plc))
+                    .Concat(CollectTechnologyObjectNames(plc));
                 if (PlcBlockToolLogic.HasRenameCollision(scopeNames, target.Name, newName))
                 {
                     return PlcMutationResult.FailureOutcome(operation, "collision", plc.Name, blockName,
@@ -294,6 +296,22 @@ namespace TiaOpennessMcp.Tia
             catch (Exception ex) when (ex is EngineeringException || ex is COMException)
             {
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Names of the technology objects (instance DBs such as PID_Compact) for the rename collision scope.
+        /// Best effort, like <see cref="CollectSystemObjectNames"/>.
+        /// </summary>
+        private static List<string> CollectTechnologyObjectNames(PlcSoftware plc)
+        {
+            try
+            {
+                return CollectTechnologyObjects(plc).Select(entry => entry.TechnologyObject.Name).ToList();
+            }
+            catch (Exception ex) when (ex is EngineeringException || ex is COMException)
+            {
+                return new List<string>();
             }
         }
 

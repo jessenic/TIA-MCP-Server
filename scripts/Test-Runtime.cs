@@ -305,7 +305,7 @@ internal static class RuntimeTests
             ExternalSourceFile.Write(path, code);
             byte[] bytes = File.ReadAllBytes(path);
             True(bytes.Length > 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF, "file starts with the UTF-8 BOM");
-            Equal(code, new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3), "content after the BOM");
+            Equal(code.Replace("\n", "\r\n"), new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3), "content after the BOM, with CRLF line breaks");
             True(bytes.Skip(3).Take(3).SequenceEqual(new byte[] { (byte)'F', (byte)'U', (byte)'N' }), "exactly one BOM");
         }
         finally

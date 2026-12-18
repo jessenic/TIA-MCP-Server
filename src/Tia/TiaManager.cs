@@ -708,6 +708,7 @@ namespace TiaOpennessMcp.Tia
             }
             string? obTimeUnit = GetObTimeUnit(plc);
             List<string> attributeWarnings = InspectSimaticMlBlockAttributes(xmlToInspect, obTimeUnit);
+            Dictionary<string, long?[]> xmlObTimes = ReadSimaticMlObTimes(xmlToInspect);
             string tempFile = Path.Combine(Path.GetTempPath(), $"tia_import_{Guid.NewGuid():N}.xml");
             try
             {
@@ -724,13 +725,17 @@ namespace TiaOpennessMcp.Tia
                 {
                     throw new InvalidOperationException(AppendImportNotes(ex.Message, new List<string>(), attributeWarnings), ex);
                 }
-                var first = importedBlocks.Count > 0 ? importedBlocks[0] : null;
+                List<PlcBlock> refreshed = importedBlocks.ToList();
+                var first = refreshed.Count > 0 ? refreshed[0] : null;
                 string fromFile = sourceFilePath == null ? "" : $" from '{sourceFilePath}'";
 
                 string message = first != null
-                    ? $"Successfully imported block '{first.Name}' (Number {first.Number}, Language {first.ProgrammingLanguage}){fromFile}. Total imported: {importedBlocks.Count}."
+                    ? $"Successfully imported block '{first.Name}' (Number {first.Number}, Language {first.ProgrammingLanguage}){fromFile}. Total imported: {refreshed.Count}."
                     : $"Successfully imported block(s){fromFile}.";
-                return AppendImportNotes(message, DescribeImportedObAttributes(importedBlocks, obTimeUnit), attributeWarnings);
+                // Stored CyclicTime/PhaseOffset that differ from the XML are added as warnings; they never fail the import.
+                var warnings = new List<string>(attributeWarnings);
+                List<string> readBack = DescribeImportedObAttributes(refreshed, obTimeUnit, xmlObTimes, warnings);
+                return AppendImportNotes(message, readBack, warnings);
             }
             finally
             {

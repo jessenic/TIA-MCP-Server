@@ -417,7 +417,13 @@ namespace TiaOpennessMcp.Tia
         }
 
         // After tia_import_block: the cycle settings TIA actually stored for each imported cyclic interrupt OB.
-        private static List<string> DescribeImportedObAttributes(IEnumerable<PlcBlock> importedBlocks, string? apiTimeUnit)
+        // xmlTimes (from ReadSimaticMlObTimes, SimaticML only) are compared with the stored values; a difference is added to
+        // warnings and never fails the import.
+        private static List<string> DescribeImportedObAttributes(
+            IEnumerable<PlcBlock> importedBlocks,
+            string? apiTimeUnit,
+            IDictionary<string, long?[]>? xmlTimes = null,
+            List<string>? warnings = null)
         {
             var lines = new List<string>();
             foreach (PlcBlock block in importedBlocks)
@@ -430,14 +436,127 @@ namespace TiaOpennessMcp.Tia
                 if (!IsCyclicInterruptSecondaryType(secondaryType))
                     continue;
 
+                string name = TryReadBlockName(ob) ?? "";
+                long? number = TryReadBlockNumber(ob);
+                string label = number.HasValue ? $"OB '{name}' (OB{number.Value})" : $"OB '{name}'";
                 long? cyclicTime = TryReadLongAttribute(ob, "CyclicTime");
                 long? phaseOffset = TryReadLongAttribute(ob, "PhaseOffset");
-                lines.Add($"OB '{ob.Name}' (OB{ob.Number}) read back: CyclicTime " +
+                lines.Add($"{label} read back: CyclicTime " +
                           (cyclicTime.HasValue ? FormatObTime(cyclicTime.Value, apiTimeUnit) : "not readable") +
                           ", PhaseOffset " +
                           (phaseOffset.HasValue ? FormatObTime(phaseOffset.Value, apiTimeUnit) : "not readable") + ".");
+
+                if (warnings != null && xmlTimes != null && xmlTimes.TryGetValue(name, out long?[]? xmlValues) && xmlValues != null && xmlValues.Length >= 2)
+                    warnings.AddRange(CompareObReadBack(label, xmlValues[0], xmlValues[1], cyclicTime, phaseOffset, apiTimeUnit));
             }
             return lines;
+        }
+
+        private static string? TryReadBlockName(PlcBlock block)
+        {
+            try { return block.Name; }
+            catch (Exception ex) when (!(ex is OutOfMemoryException)) { return null; }
+        }
+
+        private static long? TryReadBlockNumber(PlcBlock block)
+        {
+            try { return block.Number; }
+            catch (Exception ex) when (!(ex is OutOfMemoryException)) { return TryReadLongAttribute(block, "Number"); }
+        }
+
+        // CyclicTime and PhaseOffset per OB name (case-insensitive) as written in a SimaticML document: { CyclicTime, PhaseOffset },
+        // null where the element is missing or not a number. Never throws; malformed XML gives an empty dictionary.
+        internal static Dictionary<string, long?[]> ReadSimaticMlObTimes(string? xml)
+        {
+            var result = new Dictionary<string, long?[]>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(xml))
+                return result;
+
+            XDocument document;
+            try
+            {
+                document = XDocument.Parse(xml);
+            }
+            catch
+            {
+                return result;
+            }
+
+            foreach (XElement ob in document.Descendants().Where(e => e.Name.LocalName == "SW.Blocks.OB"))
+            {
+                XElement? attributes = ob.Elements().FirstOrDefault(e => e.Name.LocalName == "AttributeList");
+                if (attributes == null)
+                    continue;
+                string? Read(string name) =>
+                    attributes.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+
+                string? name = Read("Name");
+                if (string.IsNullOrEmpty(name) || result.ContainsKey(name!))
+                    continue;
+                result[name!] = new[] { ParseLong(Read("CyclicTime")), ParseLong(Read("PhaseOffset")) };
+            }
+            return result;
+        }
+
+        // Warnings for an imported cyclic interrupt OB whose stored CyclicTime or PhaseOffset differs from the SimaticML value.
+        // Both sides are in the CPU's unit. An attribute is skipped when the XML does not set it or the stored value is not readable.
+        internal static List<string> CompareObReadBack(
+            string obLabel,
+            long? xmlCyclicTime,
+            long? xmlPhaseOffset,
+            long? readCyclicTime,
+            long? readPhaseOffset,
+            string? apiTimeUnit)
+        {
+            var warnings = new List<string>();
+            void Compare(string attribute, long? xmlValue, long? readValue)
+            {
+                if (!xmlValue.HasValue || !readValue.HasValue || xmlValue.Value == readValue.Value)
+                    return;
+                warnings.Add($"{obLabel}: the XML sets {attribute} {FormatObTime(xmlValue.Value, apiTimeUnit)}, but TIA Portal stored " +
+                             $"{FormatObTime(readValue.Value, apiTimeUnit)}; TIA Portal did not apply the value on import. TIA Portal V21 drops " +
+                             "CyclicTime from SimaticML for a new cyclic interrupt OB on the classic S7-1200, even from its own export. " +
+                             DescribeObTimeFix(attribute, xmlValue.Value, apiTimeUnit));
+            }
+            Compare("CyclicTime", xmlCyclicTime, readCyclicTime);
+            Compare("PhaseOffset", xmlPhaseOffset, readPhaseOffset);
+            return warnings;
+        }
+
+        // The tia_set_block_attribute call that sets an OB time attribute to a value given in the CPU's unit.
+        private static string DescribeObTimeFix(string attribute, long apiValue, string? apiTimeUnit)
+        {
+            string call;
+            if (apiTimeUnit == "ms" || (apiTimeUnit == "us" && apiValue % 1000 == 0))
+            {
+                long ms = apiTimeUnit == "us" ? apiValue / 1000 : apiValue;
+                call = $"value {ms.ToString(CultureInfo.InvariantCulture)} unit 'ms'";
+            }
+            else if (apiTimeUnit == "us")
+            {
+                call = $"value {apiValue.ToString(CultureInfo.InvariantCulture)} unit 'us'";
+            }
+            else
+            {
+                return $"Set it in TIA Portal; tia_set_block_attribute cannot set it because {UnknownTimeUnitNote}.";
+            }
+            return $"To set it in place, call tia_set_block_attribute with attribute_name '{attribute}' {call}.";
+        }
+
+        // After a SIMATIC SD import: a warning when another OB of the PLC has the number reported for the imported OB, so the
+        // number is not stated as fact; null when no other OB has it. otherObs are name/number pairs of the PLC's OBs
+        // (the imported OB itself is skipped by name).
+        internal static string? DescribeObNumberConflict(string obName, long number, IEnumerable<KeyValuePair<string, long>> otherObs)
+        {
+            string? other = (otherObs ?? Enumerable.Empty<KeyValuePair<string, long>>())
+                .Where(o => o.Value == number && !string.Equals(o.Key, obName, StringComparison.OrdinalIgnoreCase))
+                .Select(o => o.Key)
+                .FirstOrDefault();
+            if (other == null)
+                return null;
+            string n = number.ToString(CultureInfo.InvariantCulture);
+            return $"OB '{obName}': TIA Portal reports OB{n} after the import, which is also the number of OB '{other}'. " +
+                   "TIA Portal gives the OB a free number when the PLC is compiled; run tia_compile, then read the final number with tia_list_blocks.";
         }
 
         internal static string AppendImportNotes(string message, IList<string> readBack, IList<string> warnings)

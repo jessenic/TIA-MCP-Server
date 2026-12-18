@@ -1698,33 +1698,32 @@ namespace TiaOpennessMcp.Tia
             EnsureProjectOpen();
             var hmiSw = FindHmiSoftware(targetName);
 
-            // Find HMI Device and DeviceItem
+            // Find HMI Device and DeviceItem (at any depth: on Unified Basic panels the runtime sits below the head module).
             Device? pcDevice = null;
             DeviceItem? hmiItem = null;
+            DeviceItem? FindHmiItem(DeviceItemComposition items)
+            {
+                foreach (DeviceItem item in items)
+                {
+                    // Openness hands out a new proxy per access, so compare by Equals and then by software name.
+                    Software? software = item.GetService<SoftwareContainer>()?.Software;
+                    if (software != null && (software.Equals(hmiSw) ||
+                        (software is HmiSoftware candidate && string.Equals(candidate.Name, hmiSw.Name, StringComparison.Ordinal))))
+                        return item;
+                    DeviceItem? nested = FindHmiItem(item.DeviceItems);
+                    if (nested != null)
+                        return nested;
+                }
+                return null;
+            }
             foreach (Device dev in _project!.Devices)
             {
-                foreach (DeviceItem item in dev.DeviceItems)
+                hmiItem = FindHmiItem(dev.DeviceItems);
+                if (hmiItem != null)
                 {
-                    var sc = item.GetService<SoftwareContainer>();
-                    if (sc != null && sc.Software == hmiSw)
-                    {
-                        pcDevice = dev;
-                        hmiItem = item;
-                        break;
-                    }
-                    foreach (DeviceItem sub in item.DeviceItems)
-                    {
-                        var subSc = sub.GetService<SoftwareContainer>();
-                        if (subSc != null && subSc.Software == hmiSw)
-                        {
-                            pcDevice = dev;
-                            hmiItem = sub;
-                            break;
-                        }
-                    }
-                    if (pcDevice != null) break;
+                    pcDevice = dev;
+                    break;
                 }
-                if (pcDevice != null) break;
             }
 
             if (pcDevice == null || hmiItem == null)
@@ -1835,33 +1834,32 @@ namespace TiaOpennessMcp.Tia
             EnsureProjectOpen();
             var hmiSw = FindHmiSoftware(targetName);
 
-            // Find HMI Device and DeviceItem
+            // Find HMI Device and DeviceItem (at any depth: on Unified Basic panels the runtime sits below the head module).
             Device? pcDevice = null;
             DeviceItem? hmiItem = null;
+            DeviceItem? FindHmiItem(DeviceItemComposition items)
+            {
+                foreach (DeviceItem item in items)
+                {
+                    // Openness hands out a new proxy per access, so compare by Equals and then by software name.
+                    Software? software = item.GetService<SoftwareContainer>()?.Software;
+                    if (software != null && (software.Equals(hmiSw) ||
+                        (software is HmiSoftware candidate && string.Equals(candidate.Name, hmiSw.Name, StringComparison.Ordinal))))
+                        return item;
+                    DeviceItem? nested = FindHmiItem(item.DeviceItems);
+                    if (nested != null)
+                        return nested;
+                }
+                return null;
+            }
             foreach (Device dev in _project!.Devices)
             {
-                foreach (DeviceItem item in dev.DeviceItems)
+                hmiItem = FindHmiItem(dev.DeviceItems);
+                if (hmiItem != null)
                 {
-                    var sc = item.GetService<SoftwareContainer>();
-                    if (sc != null && sc.Software == hmiSw)
-                    {
-                        pcDevice = dev;
-                        hmiItem = item;
-                        break;
-                    }
-                    foreach (DeviceItem sub in item.DeviceItems)
-                    {
-                        var subSc = sub.GetService<SoftwareContainer>();
-                        if (subSc != null && subSc.Software == hmiSw)
-                        {
-                            pcDevice = dev;
-                            hmiItem = sub;
-                            break;
-                        }
-                    }
-                    if (pcDevice != null) break;
+                    pcDevice = dev;
+                    break;
                 }
-                if (pcDevice != null) break;
             }
 
             bool deletedHw = false;

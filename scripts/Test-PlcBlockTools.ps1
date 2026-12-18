@@ -2,7 +2,7 @@ param(
     [string]$ExecutablePath = (Join-Path $PSScriptRoot '..\src\bin\Debug\net48\TiaOpennessMcp.exe')
 )
 
-# Offline checks for tia_delete_plc_type, tia_rename_plc_type, tia_rename_block, the import file_path sources
+# Offline checks for tia_delete_plc_type, tia_rename_plc_type, tia_rename_block, tia_rename_plc_tag, the import file_path sources
 # and the tia_import_scl_block backup decision. Never attaches to TIA Portal or PLCSIM.
 $ErrorActionPreference = 'Stop'
 $ExecutablePath = (Resolve-Path -LiteralPath $ExecutablePath).Path

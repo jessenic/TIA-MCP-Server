@@ -175,15 +175,11 @@ namespace TiaOpennessMcp.Tia
             if (leaf.SetMethod?.IsPublic != true)
                 throw new InvalidDataException($"Property '{path}' is read-only on '{itemType.Name}'.");
             ValidatePropertyValue(leaf.PropertyType, value, path);
+            // Convert once more for the value checks ValidatePropertyValue leaves to apply time (for example colors).
+            // An out-of-range number already failed above with
+            // "Value <raw> is out of range for '<path>' (<Type>): expected an integer from <min> to <max>."
             Type effectiveType = Nullable.GetUnderlyingType(leaf.PropertyType) ?? leaf.PropertyType;
-            try
-            {
-                ConvertJsonValue(effectiveType, value, path);
-            }
-            catch (FormatException error)
-            {
-                throw new InvalidDataException($"Value {value.GetRawText()} is out of range for '{path}' ({effectiveType.Name}).", error);
-            }
+            ConvertJsonValue(effectiveType, value, path);
         }
 
         /// <summary>

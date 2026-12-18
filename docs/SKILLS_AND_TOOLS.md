@@ -146,7 +146,7 @@ The `tia-portal-openness` skill instructs AI agents on standard operating proced
 
 ---
 
-## 4. Complete Tool Reference (154 Tools)
+## 4. Complete Tool Reference (155 Tools)
 
 ---
 
@@ -241,7 +241,7 @@ The `tia-portal-openness` skill instructs AI agents on standard operating proced
   - `with_dependencies` *(boolean, optional, default: false)*: Include the blocks and types the block depends on; `"auto"` then uses generated source instead of SIMATIC SD. Such output cannot be passed to `tia_import_scl_block`.
 
 #### 14. `tia_import_block`
-- **Description:** Import or update a block from SIMATIC SD (default) or SimaticML. SIMATIC SD covers LAD, FBD and SCL blocks and DBs; the block name comes from the text and the number from `S7_BlockNumber` or the next free number. A `TYPE` declaration is refused (use `tia_import_plc_type`). An OB imported from SIMATIC SD becomes a program cycle OB with a free number (warning and read-back in the result); import SimaticML to keep another OB type. TIA Portal's import messages and a partial import are reported. OB `CyclicTime` and `PhaseOffset` in SimaticML are microseconds on S7-1500 and S7-1200 G2, milliseconds on the classic S7-1200; suspicious OB settings are listed under `Warnings:` in the text result.
+- **Description:** Import or update a block from SIMATIC SD (default) or SimaticML. SIMATIC SD covers LAD, FBD and SCL blocks and DBs; the block name comes from the text and the number from `S7_BlockNumber` or the next free number. A `TYPE` declaration is refused (use `tia_import_plc_type`). An OB imported from SIMATIC SD becomes a program cycle OB with a free number (warning and read-back in the result); import SimaticML to keep another OB type. TIA Portal's import messages and a partial import are reported. OB `CyclicTime` and `PhaseOffset` in SimaticML are microseconds on S7-1500 and S7-1200 G2, milliseconds on the classic S7-1200; suspicious OB settings are listed under `Warnings:` in the text result. After a SimaticML import, the stored `CyclicTime` and `PhaseOffset` of cyclic interrupt OBs are compared with the XML; a difference is a warning, not an error. When an OB imported from SIMATIC SD still has the number of another OB, the number is reported as `assigned at the next compile` with a warning: TIA Portal gives the OB a free number when the PLC is compiled. SIMATIC SD text is imported as UTF-8 with BOM and CRLF line breaks, so LF input is fine.
 - **Input Parameters:**
   - `sd_code` *(string)*: SIMATIC SD `.s7dcl` text of one block (e.g. `Source` of `tia_get_block_code`).
   - `sd_resources` *(string, optional)*: `.s7res` text for `sd_code` (`SourceResources` of `tia_get_block_code`).
@@ -253,7 +253,7 @@ The `tia-portal-openness` skill instructs AI agents on standard operating proced
   - `folder` *(string, optional)*: Subfolder inside Program Blocks.
 
 #### 14a. `tia_import_scl_block`
-- **Description:** Import a complete SCL block source (generated `.scl` source, not SIMATIC SD; SD text goes to `tia_import_block`). Existing blocks with the same name are backed up, deleted, and replaced; failed imports attempt to restore the backup. This is whole-block replacement, not an in-place edit. Compilation defaults to enabled, and compiler errors do not roll back the import. An inconsistent existing block is compiled once before the backup; if it stays inconsistent or is know-how protected, nothing is replaced unless `backup` is false. A block name that equals a technology object name is refused.
+- **Description:** Import a complete SCL block source (generated `.scl` source, not SIMATIC SD; SD text goes to `tia_import_block`). Existing blocks with the same name are backed up, deleted, and replaced; failed imports attempt to restore the backup. This is whole-block replacement, not an in-place edit. Compilation defaults to enabled, and compiler errors do not roll back the import. An inconsistent existing block is compiled once before the backup; if it stays inconsistent or is know-how protected, nothing is replaced unless `backup` is false. A block name that equals a technology object name is refused. The temporary source file is written as UTF-8 with BOM and CRLF line breaks.
 - **Input Parameters:**
   - `scl_code` *(string)*: Complete source for exactly one `FUNCTION`, `FUNCTION_BLOCK`, `ORGANIZATION_BLOCK`, or `DATA_BLOCK`. Give this or `file_path`.
   - `file_path` *(string)*: Fully qualified server-local `.scl` path; read as UTF-8 unless it has a BOM, and rejected if it is not valid UTF-8. Give this or `scl_code`.
@@ -283,7 +283,7 @@ The `tia-portal-openness` skill instructs AI agents on standard operating proced
   - `include_xml` *(boolean, optional, default: false)*: Also return SimaticML.
 
 #### 18. `tia_import_plc_type`
-- **Description:** Import or update a User Data Type (UDT) from SIMATIC SD (default, a `TYPE ... END_TYPE` declaration) or SimaticML into the root PLC data type folder. Import a changed type before the blocks that use it. Importing under a new name creates a second type; use `tia_rename_plc_type` to rename.
+- **Description:** Import or update a User Data Type (UDT) from SIMATIC SD (default, a `TYPE ... END_TYPE` declaration) or SimaticML into the root PLC data type folder. Import a changed type before the blocks that use it. Importing under a new name creates a second type; use `tia_rename_plc_type` to rename. SIMATIC SD text is imported as UTF-8 with BOM and CRLF line breaks, so LF input is fine.
 - **Input Parameters:**
   - `sd_code` *(string)*: SIMATIC SD `.s7dcl` text of one PLC data type.
   - `sd_resources` *(string, optional)*: `.s7res` text for `sd_code`.
@@ -320,7 +320,7 @@ The `tia-portal-openness` skill instructs AI agents on standard operating proced
 - **Input Parameters:** `plc_name`, `group_path`, `only_inconsistent` *(default: false)*, `include_types` *(default: true)*, all optional.
 
 #### `tia_rename_block` / `tia_rename_plc_type`
-- **Description:** Rename a program block or a PLC data type in place, verified by read-back. Fails with `collision` when any block, data type, system block or system data type already has the new name (case-insensitive). The block number is unchanged.
+- **Description:** Rename a program block or a PLC data type in place, verified by read-back. Fails with `collision` when any block, data type, technology object, system block or system data type already has the new name (case-insensitive). The block number is unchanged.
 - **Input Parameters:** `block_name` or `type_name` *(string, required)*, `new_name` *(string, required)*, `plc_name`, `group_path`, `on_conflict` *(`"fail"` only)*.
 
 #### `tia_delete_plc_type`
@@ -812,7 +812,7 @@ The tools report only V21 metadata verified by this implementation. See the
 [HMI](./plans/MCP_TOOL_TEST_PLAN_HMI.md) test plans for per-case offline checks and
 later live disposable-project verification.
 
-### Category 8: PLC, Project & HMI Operations (18 Tools)
+### Category 8: PLC, Project & HMI Operations (19 Tools)
 
 - `tia_get_plc_tag_info` / `tia_read_user_constant`: Read exact PLC tag
   metadata or a constant's declared type and literal, rejecting ambiguous
@@ -845,7 +845,17 @@ later live disposable-project verification.
 - `hmi_rename_tag`: Rename one HMI tag in place. References found before the
   rename are read back and reported; the tool does not rewrite them.
   `script_references: "replace"` also rewrites script string literals that are
-  exactly the old name. Run with `dry_run: true` first.
+  exactly the old name. Run with `dry_run: true` first. The PLC tag is not
+  renamed; use `tia_rename_plc_tag` for that.
+- `tia_rename_plc_tag`: Rename one PLC tag in place with TIA's own rename,
+  verified by read-back of the name, data type and address. Fails with
+  `collision` when the new name is used in the CPU by another PLC tag, a user
+  or system constant, a program block, a technology object, a PLC data type or a system block
+  (case-insensitive). A best-effort scan lists the Unified HMI tags whose PLC
+  tag is this tag (`HmiReferences`) and reads them back after the rename; they
+  are never rewritten, and those that still read the old name give
+  `renamed_with_stale_references`. Run with `dry_run: true` first, then
+  `tia_compile`.
 
 Mutations are non-transactional and have not been tested against a live TIA
 project here. Use the per-case plans:
@@ -900,8 +910,8 @@ project here. Use the per-case plans:
 | Test Item | Verification Procedure | Expected Result | Status |
 | :--- | :--- | :--- | :---: |
 | **Server Startup** | `.\TiaOpennessMcp.exe` | Loads `config.json`, starts HTTP on port 5001 | **PASSED** |
-| **Health Check** | `GET http://localhost:5001/status` | Returns connection state, PID, and the registered tool count (154 in v2.15.0). | **Runtime check pending** |
-| **Tool Registry** | `POST /mcp` with `tools/list` | Lists all 154 registered tool definitions in v2.15.0. | **Runtime check pending** |
+| **Health Check** | `GET http://localhost:5001/status` | Returns connection state, PID, and the registered tool count (155; v2.15.0 had 154). | **Runtime check pending** |
+| **Tool Registry** | `POST /mcp` with `tools/list` | Lists all 155 registered tool definitions (v2.15.0 had 154). | **Runtime check pending** |
 | **PLCSIM Live Connect** | `plcsim_connect` on `PLC_1` | Attaches to virtual S7-1500 controller, caches tags | **PASSED** |
 | **Live Tag I/O** | `plcsim_read_tag` & `write_tag` | Reads/writes DB variables with zero COM overhead | **PASSED** |
 | **Online Sequence Testing** | `.\TiaOpennessMcp.exe --run-sequence-test` | Executes parameterized sequence validation | **PASSED** |
