@@ -197,7 +197,7 @@ namespace TiaOpennessMcp.Tia
                 Name = _project!.Name,
                 Path = _project.Path?.FullName ?? "",
                 Author = GetSafeAttribute(_project, "Author"),
-                Comment = GetSafeAttribute(_project, "Comment"),
+                Comment = ReadProjectComment(),
                 DateCreated = GetSafeAttribute(_project, "CreationDateTime"),
                 DateModified = GetSafeAttribute(_project, "ModifiedDateTime"),
                 IsModified = (bool?)GetSafeAttributeObj(_project, "IsModified") ?? false,
@@ -1356,6 +1356,7 @@ namespace TiaOpennessMcp.Tia
         {
             var plc = FindPlc(plcName);
             var list = new List<TagInfo>();
+            ReadProjectCommentCultures(out string? editingCulture, out string? referenceCulture);
 
             void ExtractTags(PlcTagTable tbl)
             {
@@ -1366,7 +1367,7 @@ namespace TiaOpennessMcp.Tia
                         Name = tag.Name,
                         DataType = tag.DataTypeName,
                         LogicalAddress = tag.LogicalAddress,
-                        Comment = ReadPlcTagComment(tag),
+                        Comment = ReadPlcTagComment(tag, editingCulture, referenceCulture),
                         TableName = tbl.Name
                     });
                 }

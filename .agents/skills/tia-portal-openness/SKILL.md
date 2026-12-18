@@ -73,6 +73,10 @@ The TIA Openness MCP server operates as a persistent daemon process maintaining 
   { "tag_name": "Motor1_Run", "new_name": "Motor1_Running", "dry_run": true }
   ```
   A new name already used in the CPU (PLC tag, constant, block, UDT or system block, case-insensitive) fails with `collision`. TIA Portal updates the uses in program blocks; run `tia_compile` afterwards. `HmiReferences` lists the Unified HMI tags that use the tag; the tool never rewrites them, so check `Updated` and `renamed_with_stale_references` after the rename. Export program text and HMI JSON again afterwards.
+- **PLC tag editing** (`tia_create_plc_tag`, `tia_update_plc_tag`, `tia_delete_plc_tag`, `tia_move_plc_tag`, `tia_apply_plc_tag_batch`): each call is one transaction, all or nothing, with `dry_run`. A new name must be free in the whole CPU. Delete refuses a tag that blocks or Unified HMI tags use unless `on_referenced: "ignore"`; to change a used tag's name use `tia_rename_plc_tag`, never delete and create. Move is delete + create (same name, type, address, comments, access flags; safety tags are refused); run `tia_compile` and `hmi_compile` after moving a used tag. Several changes go into one `tia_apply_plc_tag_batch`:
+  ```json
+  { "operations": [ { "action": "create", "table_name": "IO", "tag_name": "DI_Spare_I16_0", "data_type": "Bool", "logical_address": "%I16.0" } ], "dry_run": true }
+  ```
 - **`tia_delete_block`** / **`tia_delete_plc_type`**: Delete a program block or a UDT. Users of a deleted UDT become inconsistent; compile afterwards.
 - **`tia_set_block_attribute`**: Change an OB's `CyclicTime`, `PhaseOffset` or `PriorityNumber` in place, with an explicit unit:
   ```json

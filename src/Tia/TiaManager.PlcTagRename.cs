@@ -348,6 +348,34 @@ namespace TiaOpennessMcp.Tia
         /// </summary>
         private void ScanHmiPlcTagReferences(string oldName, string newName, List<string> plcIdentifiers, PlcTagRenameResult result, List<HmiTag> hmiTags)
         {
+            foreach (HmiPlcTagEntry entry in CollectHmiPlcTagEntries(result.Warnings, out _))
+            {
+                if (!PlcTagRenameLogic.ReferencesPlcTag(entry.PlcTag, oldName))
+                    continue;
+                result.HmiReferences.Add(DescribeHmiPlcTagReference(entry, oldName, newName, plcIdentifiers));
+                hmiTags.Add(entry.Tag);
+            }
+            AddHmiScanWarnings(result.HmiReferences, oldName, result.Warnings);
+            result.Warnings.Add("The HMI scan is best-effort and only reads the PlcTag of Unified HMI tags; see NotScanned for what it does not read. HMI tags are never rewritten by this tool.");
+        }
+
+        private static void AddHmiScanWarnings(List<PlcTagHmiReference> references, string tagName, List<string> warnings)
+        {
+            int otherPlc = references.Count(reference => reference.PlcMatch == PlcTagRenameLogic.OtherPlc);
+            if (otherPlc > 0)
+                warnings.Add($"{otherPlc} HMI tag(s) name '{tagName}' through a connection to another PLC (PlcMatch=other_plc); they are listed but not counted as stale.");
+            if (references.Any(reference => reference.PlcMatch == PlcTagRenameLogic.UnknownPlc))
+                warnings.Add("Some HMI references have no readable connection partner (PlcMatch=unknown); check that they belong to this PLC.");
+        }
+
+        /// <summary>
+        /// Every Unified HMI tag in the project that has a PlcTag, with where it is. Best effort: targets or tables
+        /// that cannot be read are skipped with a warning.
+        /// </summary>
+        private List<HmiPlcTagEntry> CollectHmiPlcTagEntries(List<string> warnings, out bool complete)
+        {
+            var entries = new List<HmiPlcTagEntry>();
+            complete = true;
             List<KeyValuePair<string, HmiSoftware>> targets;
             try
             {
@@ -355,17 +383,19 @@ namespace TiaOpennessMcp.Tia
             }
             catch (Exception ex) when (ex is EngineeringException || ex is COMException || ex is InvalidOperationException)
             {
-                result.Warnings.Add($"The Unified HMI targets could not be listed, so no HMI tag was checked: {ex.Message}");
-                return;
+                warnings.Add($"The Unified HMI targets could not be listed, so no HMI tag was checked: {ex.Message}");
+                complete = false;
+                return entries;
             }
 
-            foreach (KeyValuePair<string, HmiSoftware> entry in targets)
+            foreach (KeyValuePair<string, HmiSoftware> target in targets)
             {
-                HmiSoftware hmi = entry.Value;
+                HmiSoftware hmi = target.Value;
                 string targetName = SafeHmiName(hmi);
                 try
                 {
                     var partners = new Dictionary<string, KeyValuePair<string?, string?>>(StringComparer.Ordinal);
+                    bool partnersRead = true;
                     try
                     {
                         foreach (HmiConnection connection in hmi.Connections)
@@ -373,53 +403,83 @@ namespace TiaOpennessMcp.Tia
                     }
                     catch (Exception ex) when (ex is EngineeringException || ex is COMException)
                     {
-                        result.Warnings.Add($"The connections of HMI target '{targetName}' could not be read; its references are marked PlcMatch=unknown.");
+                        partnersRead = false;
                     }
 
+                    int before = entries.Count;
                     foreach (var location in EnumerateHmiTagTables(hmi.TagTables, hmi.TagTableGroups, null))
                     {
                         foreach (HmiTag tag in location.Table.Tags)
                         {
                             string? plcTag = tag.PlcTag;
-                            if (!PlcTagRenameLogic.ReferencesPlcTag(plcTag, oldName))
+                            if (string.IsNullOrEmpty(plcTag))
                                 continue;
-                            string? connection = NullIfBlank(tag.Connection);
-                            string? partner = null;
-                            string? station = null;
-                            if (connection != null && partners.TryGetValue(connection, out KeyValuePair<string?, string?> found))
+                            entries.Add(new HmiPlcTagEntry
                             {
-                                partner = found.Key;
-                                station = found.Value;
-                            }
-                            result.HmiReferences.Add(new PlcTagHmiReference
-                            {
+                                Tag = tag,
+                                PlcTag = plcTag!,
                                 HmiTarget = targetName,
-                                HmiDevice = entry.Key,
+                                HmiDevice = target.Key,
                                 TableName = location.Table.Name,
                                 TableGroup = location.Group,
-                                HmiTag = tag.Name,
-                                Connection = connection,
-                                ConnectionPartner = NullIfBlank(partner) ?? NullIfBlank(station),
-                                PlcMatch = PlcTagRenameLogic.ClassifyConnectionPartner(partner, station, plcIdentifiers),
-                                PlcTagBefore = plcTag!,
-                                ExpectedAfter = PlcTagRenameLogic.RewritePlcTagReference(plcTag!, oldName, newName)
+                                Partners = partners
                             });
-                            hmiTags.Add(tag);
                         }
                     }
+                    if (!partnersRead && entries.Count > before)
+                        warnings.Add($"The connections of HMI target '{targetName}' could not be read; its references are marked PlcMatch=unknown.");
                 }
                 catch (Exception ex) when (ex is EngineeringException || ex is COMException)
                 {
-                    result.Warnings.Add($"The HMI tags of target '{targetName}' could not be read completely; references there may be missing: {ex.Message}");
+                    warnings.Add($"The HMI tags of target '{targetName}' could not be read completely; references there may be missing: {ex.Message}");
+                    complete = false;
                 }
             }
+            return entries;
+        }
 
-            int otherPlc = result.HmiReferences.Count(reference => reference.PlcMatch == PlcTagRenameLogic.OtherPlc);
-            if (otherPlc > 0)
-                result.Warnings.Add($"{otherPlc} HMI tag(s) name '{oldName}' through a connection to another PLC (PlcMatch=other_plc); they are listed but not counted as stale.");
-            if (result.HmiReferences.Any(reference => reference.PlcMatch == PlcTagRenameLogic.UnknownPlc))
-                result.Warnings.Add("Some HMI references have no readable connection partner (PlcMatch=unknown); check that they belong to this PLC.");
-            result.Warnings.Add("The HMI scan is best-effort and only reads the PlcTag of Unified HMI tags; see NotScanned for what it does not read. HMI tags are never rewritten by this tool.");
+        private static PlcTagHmiReference DescribeHmiPlcTagReference(HmiPlcTagEntry entry, string oldName, string newName, List<string> plcIdentifiers)
+        {
+            string? connection = null;
+            try
+            {
+                connection = NullIfBlank(entry.Tag.Connection);
+            }
+            catch (Exception ex) when (ex is EngineeringException || ex is COMException)
+            {
+            }
+            string? partner = null;
+            string? station = null;
+            if (connection != null && entry.Partners.TryGetValue(connection, out KeyValuePair<string?, string?> found))
+            {
+                partner = found.Key;
+                station = found.Value;
+            }
+            return new PlcTagHmiReference
+            {
+                HmiTarget = entry.HmiTarget,
+                HmiDevice = entry.HmiDevice,
+                TableName = entry.TableName,
+                TableGroup = entry.TableGroup,
+                HmiTag = SafeHmiTagName(entry.Tag),
+                Connection = connection,
+                ConnectionPartner = NullIfBlank(partner) ?? NullIfBlank(station),
+                PlcMatch = PlcTagRenameLogic.ClassifyConnectionPartner(partner, station, plcIdentifiers),
+                PlcTagBefore = entry.PlcTag,
+                ExpectedAfter = PlcTagRenameLogic.RewritePlcTagReference(entry.PlcTag, oldName, newName)
+            };
+        }
+
+        private static string SafeHmiTagName(HmiTag tag)
+        {
+            try
+            {
+                return tag.Name;
+            }
+            catch (Exception ex) when (ex is EngineeringException || ex is COMException)
+            {
+                return "(unreadable)";
+            }
         }
 
         private static void ReadBackHmiPlcTagReferences(PlcTagRenameResult result, List<HmiTag> hmiTags)
@@ -482,6 +542,18 @@ namespace TiaOpennessMcp.Tia
             foreach (DeviceUserGroup group in _project.DeviceGroups)
                 WalkGroup(group);
             return result;
+        }
+
+        private sealed class HmiPlcTagEntry
+        {
+            public HmiTag Tag { get; set; } = null!;
+            /// <summary>The PlcTag text when it was last read.</summary>
+            public string PlcTag { get; set; } = "";
+            public string HmiTarget { get; set; } = "";
+            public string HmiDevice { get; set; } = "";
+            public string TableName { get; set; } = "";
+            public string? TableGroup { get; set; }
+            public Dictionary<string, KeyValuePair<string?, string?>> Partners { get; set; } = null!;
         }
 
         private sealed class PlcTagTableLocation

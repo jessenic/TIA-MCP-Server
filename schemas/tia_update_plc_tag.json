@@ -1,6 +1,6 @@
 {
   "name": "tia_update_plc_tag",
-  "description": "Change one PLC tag in place: rename (new_name; blocks and HMI tags keep their references), data type, logical address, comment and external_accessible/visible/writable. Only the given values change. A new name must not be used by any tag or constant in the PLC. Runs in one TIA Portal transaction: if anything fails nothing is changed. Every written value is read back.",
+  "description": "Change one PLC tag in place: data type, logical address, comment, external_accessible/visible/writable and optionally its name (new_name). Only the given values change. A new name gets the same whole-CPU name check as tia_rename_plc_tag; TIA Portal updates the uses in program blocks and Unified HMI tags on an integrated connection to this PLC, and the result lists the HMI tags (HmiReferences) and whether they followed. For a rename on its own, prefer tia_rename_plc_tag. Runs in one TIA Portal transaction: if anything fails nothing is changed. Every written value is read back. dry_run runs the change and rolls it back.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -60,6 +60,11 @@
       "external_writable": {
         "type": "boolean",
         "description": "Writable from HMI/OPC UA/Web API."
+      },
+      "dry_run": {
+        "type": "boolean",
+        "description": "Run the change and roll it back.",
+        "default": false
       }
     },
     "required": [

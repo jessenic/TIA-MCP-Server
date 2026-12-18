@@ -334,3 +334,16 @@ Run on TIA Portal V21 Update 2 (2026-12-18): B, C and D pass as written below. A
 - OB number (B): with `Main` as OB1, read `Main` with `tia_get_block_code`, change the OB name in `Source`, and import it with `sd_code`. The result says the number is assigned at the next compile and the warning names `Main`. After `tia_compile`, `tia_list_blocks` shows the free number (OB123 on V21 Update 2). Delete the test OB afterwards.
 - OB cycle time (D): import a SimaticML cyclic interrupt OB30 with `<CyclicTime>100</CyclicTime>` on a classic S7-1200. If TIA stores another value (for example 0 ms), the result has a `Warnings:` line that names both values and the `tia_set_block_attribute` call; run that call and check `tia_get_block_attributes`. On V21 Update 2 the warning appears even with TIA's own export. Repeat on an S7-1500 with `100000`.
 - Number range (C): export a screen with `hmi_export_json`, set an `HmiTextBox` `Width` to `-50`, and import with `dry_run: true` and then without it. Both fail before any change with `Item '<screen>/<item>' (HmiTextBox): Value -50 is out of range for 'Width' (UInt32): expected an integer from 0 to 4294967295.`, also when Windows uses another display language. The screen is unchanged afterwards. `hmi_update_screen_item` with `Width` `-50` fails with the same kind of message.
+
+## 13. Open live checks for the PLC tag editing tools
+
+Run on a project copy with an S7-1200 and a Unified HMI with an integrated connection to it. Read each result's `Status`, `Operations[]` and `Warnings`.
+
+- Create: a tag whose name differs only in case from a program block, a PLC data type and a technology object fails with `collision` that names the kind. `%M11.0` next to an Int at `%MW10` warns about the overlap. `%MW010` is stored and read back as `%MW10`; a `TOD` tag reads back without a verification failure.
+- Rename through `tia_update_plc_tag` with `new_name` on a tag that a Unified HMI tag uses: `HmiReferences` lists it with `Updated: true` after the commit; on a tag that a second PLC's HMI tag uses with the same name, that one is `other_plc` and not counted. Compare with `tia_rename_plc_tag` on the same project.
+- Delete with the default `on_referenced` of a tag used only by a Unified HMI tag: refused as `referenced`, the reference has type `Unified HMI tag`.
+- Move of a tag used by a Unified HMI tag: then run `hmi_compile` and record whether the HMI tag still resolves the PLC tag. Move of a safety tag on an F-CPU is refused.
+- Batch `[delete A in T1, create A in T2]` with `dry_run: true` and then without it: both succeed; the real run reports `applied` without a `Verification after commit` warning. Batch `[create X in T1, move X to T2]` reports `applied`.
+- Batch whose last operation fails: the earlier operations are `rolled_back`, the project is unchanged, and the status is the failure, not `rollback_unverified`.
+- `tia_get_project_info` returns the project comment text, not a type name.
+

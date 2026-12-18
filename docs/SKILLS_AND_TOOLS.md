@@ -888,12 +888,12 @@ project here. Use the per-case plans:
 6. `tia_compile`.
 
 ### Category 13: PLC Tag Editing (5 Tools)
-- `tia_create_plc_tag`: tag with data type, address (`%I1.5`, `%QW64`...), comment and HMI/OPC UA access flags; never overwrites a name used by any tag or constant in the PLC.
-- `tia_update_plc_tag`: in-place rename (`new_name`, keeps references), data type, address, comment, access flags; only given values change and each is read back.
-- `tia_delete_plc_tag`: lists cross-references first and refuses a used tag unless `on_referenced: "ignore"`; `dry_run`.
-- `tia_move_plc_tag`: moves a tag to another table (delete + create with the same properties in one transaction).
-- `tia_apply_plc_tag_batch`: up to 500 create/update/delete/move operations in one transaction, all or nothing; `dry_run` rolls back.
-- To replace a used tag by a tag with another name, rename it (`tia_update_plc_tag`) instead of deleting and creating it: a deleted tag leaves its users with "Tag not defined". See `tia://docs/tools-reference`, Category 13.
+- `tia_create_plc_tag`: tag with data type, address (`%I1.5`, `%QW64`...), comment and HMI/OPC UA access flags; never overwrites, and the name must be free in the whole CPU (tags, constants, blocks, PLC data types, technology objects).
+- `tia_update_plc_tag`: data type, address, comment, access flags and optionally `new_name` (in-place rename with the same name check and Unified HMI reference report as `tia_rename_plc_tag`); only given values change and each is read back.
+- `tia_delete_plc_tag`: lists cross-references and Unified HMI tags first and refuses a used tag unless `on_referenced: "ignore"`; `dry_run`.
+- `tia_move_plc_tag`: moves a tag to another table (delete + create with name, type, address, comments and access flags in one transaction; safety tags are refused).
+- `tia_apply_plc_tag_batch`: up to 500 create/update/delete/move operations in one transaction, all or nothing; `dry_run` runs them and rolls back.
+- To replace a used tag by a tag with another name, rename it (`tia_rename_plc_tag`, dry run first) instead of deleting and creating it: a deleted tag leaves its users with "Tag not defined". See `tia://docs/tools-reference`, Category 13.
 
 ---
 

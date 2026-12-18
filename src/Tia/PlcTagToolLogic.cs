@@ -16,7 +16,7 @@ namespace TiaOpennessMcp.Tia
 
         // %I1.5, %Q0.0, %M10.7 (bit) or %IB2, %QW64, %MD100, %IL8 (byte/word/dword/lword); German mnemonics E/A are accepted too.
         private static readonly Regex AddressPattern = new Regex(
-            @"^%[IQMEA](\d+\.[0-7]|[BWDL]\d+)$",
+            @"^%(?<area>[IQMEA])(?:(?<byte>\d+)\.(?<bit>[0-7])|(?<width>[BWDL])(?<start>\d+))$",
             RegexOptions.CultureInvariant);
 
         /// <summary>
@@ -35,13 +35,102 @@ namespace TiaOpennessMcp.Tia
             string normalized = address!.Trim().ToUpperInvariant();
             if (!normalized.StartsWith("%", StringComparison.Ordinal))
                 normalized = "%" + normalized;
-            if (!AddressPattern.IsMatch(normalized))
+            Match match = AddressPattern.Match(normalized);
+            if (!match.Success)
             {
                 error = $"logical_address '{address}' is not a PLC tag address. Use a bit address such as %I1.5 or %M10.0, " +
                         "or a byte/word/dword/lword address such as %IB2, %QW64 or %MD100.";
                 return null;
             }
-            return normalized;
+            // Leading zeros are dropped (%MW010 -> %MW10), as TIA Portal stores the address.
+            string area = match.Groups["area"].Value;
+            if (match.Groups["bit"].Success)
+            {
+                if (!TryParseOffset(match.Groups["byte"].Value, out long byteOffset))
+                {
+                    error = $"logical_address '{address}' has a byte offset that is too large.";
+                    return null;
+                }
+                return $"%{area}{byteOffset}.{match.Groups["bit"].Value}";
+            }
+            if (!TryParseOffset(match.Groups["start"].Value, out long start))
+            {
+                error = $"logical_address '{address}' has a byte offset that is too large.";
+                return null;
+            }
+            return $"%{area}{match.Groups["width"].Value}{start}";
+        }
+
+        private static bool TryParseOffset(string digits, out long value) =>
+            long.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value) &&
+            value <= int.MaxValue;
+
+        /// <summary>
+        /// Memory range of an I/Q/M address: area (German E/A mapped to I/Q), first bit and length in bits.
+        /// Returns false for anything that is not a bit, byte, word, dword or lword address.
+        /// </summary>
+        public static bool TryGetAddressRange(string? address, out char area, out long firstBit, out int bitLength)
+        {
+            area = ' ';
+            firstBit = 0;
+            bitLength = 0;
+            if (string.IsNullOrWhiteSpace(address)) return false;
+            string text = address!.Trim().ToUpperInvariant();
+            if (!text.StartsWith("%", StringComparison.Ordinal)) text = "%" + text;
+            Match match = AddressPattern.Match(text);
+            if (!match.Success) return false;
+            char letter = match.Groups["area"].Value[0];
+            area = letter == 'E' ? 'I' : letter == 'A' ? 'Q' : letter;
+            if (match.Groups["bit"].Success)
+            {
+                if (!TryParseOffset(match.Groups["byte"].Value, out long byteOffset)) return false;
+                firstBit = byteOffset * 8 + (match.Groups["bit"].Value[0] - '0');
+                bitLength = 1;
+                return true;
+            }
+            if (!TryParseOffset(match.Groups["start"].Value, out long start)) return false;
+            firstBit = start * 8;
+            bitLength = match.Groups["width"].Value[0] switch { 'B' => 8, 'W' => 16, 'D' => 32, _ => 64 };
+            return true;
+        }
+
+        /// <summary>True when both addresses are the same memory (same area, start and width), e.g. %MW010 and %MW10, or %E1.0 and %I1.0.</summary>
+        public static bool SameAddress(string? first, string? second)
+        {
+            if (string.Equals(first?.Trim(), second?.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+            return TryGetAddressRange(first, out char areaA, out long startA, out int lengthA) &&
+                   TryGetAddressRange(second, out char areaB, out long startB, out int lengthB) &&
+                   areaA == areaB && startA == startB && lengthA == lengthB;
+        }
+
+        /// <summary>True when the two addresses share at least one bit, e.g. %MW10 and %M11.0 or %MD8.</summary>
+        public static bool AddressesOverlap(string? first, string? second)
+        {
+            return TryGetAddressRange(first, out char areaA, out long startA, out int lengthA) &&
+                   TryGetAddressRange(second, out char areaB, out long startB, out int lengthB) &&
+                   areaA == areaB && startA < startB + lengthB && startB < startA + lengthA;
+        }
+
+        private static readonly Dictionary<string, string> TypeAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["TOD"] = "Time_Of_Day",
+            ["LTOD"] = "LTime_Of_Day",
+            ["DT"] = "Date_And_Time",
+            ["LDT"] = "LDate_And_Time"
+        };
+
+        /// <summary>
+        /// True when the data type TIA Portal reports is the requested one: case, surrounding quotes, whitespace and
+        /// the short forms TOD, LTOD, DT and LDT do not matter.
+        /// </summary>
+        public static bool SameDataType(string? requested, string? actual)
+        {
+            string Canonical(string? type)
+            {
+                string text = new string((type ?? "").Where(c => !char.IsWhiteSpace(c) && c != '"').ToArray());
+                return TypeAliases.TryGetValue(text, out string? full) ? full : text;
+            }
+            return string.Equals(Canonical(requested), Canonical(actual), StringComparison.OrdinalIgnoreCase);
         }
 
         private static readonly Dictionary<string, char> TypeWidths = new Dictionary<string, char>(StringComparer.OrdinalIgnoreCase)
@@ -62,9 +151,8 @@ namespace TiaOpennessMcp.Tia
         {
             if (dataType == null || address == null || !TypeWidths.TryGetValue(dataType.Trim('"'), out char width))
                 return null;
-            string body = address.TrimStart('%');
-            if (body.Length < 2) return null;
-            char actual = body.Contains(".") ? 'X' : char.ToUpperInvariant(body[1]);
+            if (!TryGetAddressRange(address, out _, out _, out int bits)) return null;
+            char actual = bits switch { 1 => 'X', 8 => 'B', 16 => 'W', 32 => 'D', _ => 'L' };
             if (actual == width) return null;
             string Describe(char w) => w switch { 'X' => "a bit address such as %M10.0", 'B' => "a byte address such as %MB10", 'W' => "a word address such as %MW10", 'D' => "a dword address such as %MD10", _ => "an lword address such as %ML10" };
             return $"Data type {dataType} needs {Describe(width)}, but the address is {address}. Give data_type and logical_address together.";
@@ -77,6 +165,12 @@ namespace TiaOpennessMcp.Tia
                 string.Equals(name, newName, StringComparison.OrdinalIgnoreCase) &&
                 !(currentName != null && string.Equals(name, currentName, StringComparison.Ordinal)));
         }
+
+        /// <summary>
+        /// Delete and move: what the default for on_referenced is. A move keeps the name, so uses that find the
+        /// tag by name keep working; a delete leaves them undefined.
+        /// </summary>
+        public static string DefaultOnReferenced(string action) => action == "move" ? "ignore" : "fail";
 
         /// <summary>
         /// Delete and move decision: "proceed" or "refuse". References are listed as "used by" locations;
@@ -114,12 +208,13 @@ namespace TiaOpennessMcp.Tia
                 return where + $"action must be one of {string.Join(", ", Actions)}.";
             operation.Action = action;
 
-            string? nameError = CheckName(operation.TableName, "table_name") ?? CheckName(operation.TagName, "tag_name");
+            string? nameError = CheckName(operation.TableName, "table_name") ?? CheckName(operation.TagName, "tag_name") ??
+                                CheckNoQuotes(operation.TagName, "tag_name");
             if (nameError != null) return where + nameError;
             string? pathError = CheckGroupPath(operation.GroupPath, "group_path");
             if (pathError != null) return where + pathError;
 
-            string onReferenced = (operation.OnReferenced ?? (action == "move" ? "ignore" : "fail")).Trim().ToLowerInvariant();
+            string onReferenced = (operation.OnReferenced ?? DefaultOnReferenced(action)).Trim().ToLowerInvariant();
             if (!OnReferencedValues.Contains(onReferenced))
                 return where + "on_referenced must be 'fail' or 'ignore'.";
             operation.OnReferenced = onReferenced;
@@ -156,7 +251,8 @@ namespace TiaOpennessMcp.Tia
                 case "update":
                     if (!hasEdit)
                         return where + "update needs at least one of new_name, data_type, logical_address, comment, external_accessible, external_visible or external_writable.";
-                    if (operation.NewName != null && CheckName(operation.NewName, "new_name") is string newNameError)
+                    if (operation.NewName != null &&
+                        (CheckName(operation.NewName, "new_name") ?? CheckNoQuotes(operation.NewName, "new_name")) is string newNameError)
                         return where + newNameError;
                     if (hasTarget)
                         return where + "update does not move tags; use action 'move' with target_table_name.";
@@ -199,6 +295,42 @@ namespace TiaOpennessMcp.Tia
             return null;
         }
 
+        private static string? CheckNoQuotes(string name, string parameterName)
+        {
+            if (name.IndexOf('"') >= 0)
+                return $"{parameterName} must be the bare tag name without double quotes (\"); TIA Portal does not allow quotation marks in PLC tag names.";
+            return null;
+        }
+
+        /// <summary>
+        /// The name and table of every tag that is meant to exist (table path) or not exist (null) after the
+        /// operations that ran, applied in order: a later operation on the same name overrides an earlier one.
+        /// Only operations with status "ok" count.
+        /// </summary>
+        public static Dictionary<string, string?> ExpectedTagLocations(IEnumerable<PlcTagStep> steps)
+        {
+            var expected = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (PlcTagStep step in steps)
+            {
+                switch (step.Action)
+                {
+                    case "create":
+                    case "move":
+                        if (step.AfterName != null) expected[step.AfterName] = step.AfterTablePath;
+                        break;
+                    case "update":
+                        if (step.BeforeName != null && step.AfterName != null && !string.Equals(step.BeforeName, step.AfterName, StringComparison.Ordinal))
+                            expected[step.BeforeName] = null;
+                        if (step.AfterName != null) expected[step.AfterName] = step.AfterTablePath;
+                        break;
+                    case "delete":
+                        expected[step.TagName] = null;
+                        break;
+                }
+            }
+            return expected;
+        }
+
         private static string? CheckGroupPath(string? path, string parameterName)
         {
             if (string.IsNullOrEmpty(path)) return null;
@@ -206,6 +338,72 @@ namespace TiaOpennessMcp.Tia
                 path.EndsWith("/", StringComparison.Ordinal) || path.Contains("//"))
                 return $"{parameterName} must be a relative slash-separated group path without empty segments; omit it or use \"\" for the root group.";
             return null;
+        }
+    }
+
+    /// <summary>One applied operation, for <see cref="PlcTagToolLogic.ExpectedTagLocations"/>.</summary>
+    public sealed class PlcTagStep
+    {
+        public string Action { get; set; } = "";
+        public string TagName { get; set; } = "";
+        public string? BeforeName { get; set; }
+        public string? AfterName { get; set; }
+        public string? AfterTablePath { get; set; }
+    }
+
+    /// <summary>
+    /// The names a PLC tag name must not clash with, kept up to date while a call applies its operations:
+    /// every PLC tag (by exact name, with its table and address) and the other CPU-wide names (constants,
+    /// blocks, PLC data types, system objects, technology objects). Names are compared ignoring case.
+    /// </summary>
+    public sealed class PlcTagNamespace
+    {
+        private readonly List<KeyValuePair<string, string>> _others;
+        private readonly Dictionary<string, KeyValuePair<string, string?>> _tags =
+            new Dictionary<string, KeyValuePair<string, string?>>(StringComparer.Ordinal);
+
+        /// <param name="otherNames">Name and description ("program block", "user constant in tag table 'T'", ...).</param>
+        public PlcTagNamespace(IEnumerable<KeyValuePair<string, string>> otherNames)
+        {
+            _others = otherNames.ToList();
+        }
+
+        public void SetTag(string name, string tablePath, string? address) =>
+            _tags[name] = new KeyValuePair<string, string?>(tablePath, address);
+
+        public void RemoveTag(string name) => _tags.Remove(name);
+
+        public void RenameTag(string oldName, string newName)
+        {
+            if (!_tags.TryGetValue(oldName, out KeyValuePair<string, string?> entry)) return;
+            _tags.Remove(oldName);
+            _tags[newName] = entry;
+        }
+
+        /// <summary>
+        /// The description of what already uses newName, or null. currentName is the tag being renamed: it is
+        /// no clash with itself, so a case-only rename is allowed.
+        /// </summary>
+        public string? FindCollision(string newName, string? currentName)
+        {
+            foreach (var tag in _tags)
+            {
+                if (string.Equals(tag.Key, newName, StringComparison.OrdinalIgnoreCase) &&
+                    !(currentName != null && string.Equals(tag.Key, currentName, StringComparison.Ordinal)))
+                    return $"PLC tag in tag table '{tag.Value.Key}'";
+            }
+            return PlcTagRenameLogic.FindCollision(_others, newName);
+        }
+
+        /// <summary>The other tags whose address shares memory with address, as "'Name' at %MW10 (table)".</summary>
+        public List<string> FindOverlaps(string address, string tagName)
+        {
+            return _tags
+                .Where(tag => !string.Equals(tag.Key, tagName, StringComparison.Ordinal) &&
+                              PlcTagToolLogic.AddressesOverlap(tag.Value.Value, address))
+                .OrderBy(tag => tag.Key, StringComparer.Ordinal)
+                .Select(tag => $"'{tag.Key}' at {tag.Value.Value} ({tag.Value.Key})")
+                .ToList();
         }
     }
 

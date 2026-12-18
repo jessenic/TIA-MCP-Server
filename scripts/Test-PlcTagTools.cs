@@ -60,6 +60,11 @@ internal static class PlcTagToolTests
         TestCommentChoice();
         TestOperationValidation();
         TestRegistryGuards();
+        TestAddressRanges();
+        TestDataTypeComparison();
+        TestNamespace();
+        TestNetEffect();
+        TestQuotes();
     }
 
     private static void TestRegistrations()
@@ -102,8 +107,12 @@ internal static class PlcTagToolTests
               operations.Items.Required.SequenceEqual(new[] { "action", "table_name", "tag_name" }) &&
               operations.Items.Properties["action"].Enum.SequenceEqual(new[] { "create", "update", "delete", "move" }),
             "batch operations are objects with action, table_name and tag_name");
-        Check(tools.Single(tool => tool.Name == "tia_delete_plc_tag").Description.Contains("tia_update_plc_tag"),
-            "tia_delete_plc_tag points to the rename in tia_update_plc_tag");
+        Check(tools.Single(tool => tool.Name == "tia_delete_plc_tag").Description.Contains("tia_rename_plc_tag"),
+            "tia_delete_plc_tag points to tia_rename_plc_tag for a new name");
+        Check(operations.Items.AdditionalProperties is bool && !(bool)operations.Items.AdditionalProperties,
+            "batch operations reject unknown fields in the schema");
+        foreach (string name in new[] { "tia_create_plc_tag", "tia_update_plc_tag", "tia_delete_plc_tag", "tia_move_plc_tag", "tia_apply_plc_tag_batch" })
+            Check(tools.Single(tool => tool.Name == name).InputSchema.Properties.ContainsKey("dry_run"), name + " has dry_run");
     }
 
     private static void TestAddresses()
@@ -214,7 +223,22 @@ internal static class PlcTagToolTests
         ExpectError(registry, "tia_update_plc_tag",
             Json(new { table_name = "T", tag_name = "A", comment = new { en_US = 1 } }), "must be a string");
         ExpectError(registry, "tia_update_plc_tag",
-            Json(new { table_name = "T", tag_name = "A", external_visible = "yes" }), "must be a boolean");
+            Json(new { table_name = "T", tag_name = "A", external_visible = "yes" }), "external_visible must be true or false");
+        ExpectError(registry, "tia_update_plc_tag",
+            Json(new { table_name = "T", tag_name = 5, comment = "x" }), "tag_name must be a string");
+        ExpectError(registry, "tia_apply_plc_tag_batch",
+            Json(new { operations = new object[] { new { action = "delete", table_name = "T", tag_name = "A" } }, dry_run = "true" }),
+            "dry_run must be true or false");
+        ExpectError(registry, "tia_delete_plc_tag", Json(new { table_name = "T", tag_name = "A", dry_run = 1 }), "dry_run must be true or false");
+        ExpectError(registry, "tia_apply_plc_tag_batch",
+            Json(new { operations = new object[] { new { action = "update", table_name = "T", tag_name = "A", new_name = "B", datatype = "Int" } } }),
+            "operations[0]: unknown field 'datatype'");
+        ExpectError(registry, "tia_apply_plc_tag_batch",
+            Json(new { operations = new object[] { new { action = "delete", table_name = "T", tag_name = "A" }, new { action = "delete", table_name = "T", tag_name = 12 } } }),
+            "operations[1].tag_name must be a string");
+        ExpectError(registry, "tia_apply_plc_tag_batch",
+            Json(new { operations = new object[] { new { action = "update", table_name = "T", tag_name = "A", comment = 12 } } }),
+            "operations[0].comment must be");
         ExpectError(registry, "tia_apply_plc_tag_batch", "{}", "operations must be an array");
         ExpectError(registry, "tia_apply_plc_tag_batch", Json(new { operations = new[] { 1 } }), "operations[0] must be an object");
         ExpectError(registry, "tia_apply_plc_tag_batch",
@@ -230,6 +254,101 @@ internal static class PlcTagToolTests
         ExpectError(registry, "tia_apply_plc_tag_batch",
             Json(new { operations = new object[] { new { action = "delete", table_name = "T", tag_name = "A" } }, dry_run = true }),
             "Not attached to TIA Portal");
+    }
+
+    private static void TestAddressRanges()
+    {
+        string error;
+        Check(PlcTagToolLogic.NormalizeLogicalAddress("%MW010", out error) == "%MW10", "leading zeros are dropped from a word address");
+        Check(PlcTagToolLogic.NormalizeLogicalAddress("i01.5", out error) == "%I1.5", "leading zeros are dropped from a bit address");
+        Check(PlcTagToolLogic.NormalizeLogicalAddress("%MW99999999999", out error) == null && error != null, "an absurd byte offset is rejected");
+        Check(PlcTagToolLogic.AddressesOverlap("%MW10", "%M11.0"), "%MW10 overlaps %M11.0");
+        Check(PlcTagToolLogic.AddressesOverlap("%MW10", "%MD8"), "%MW10 overlaps %MD8");
+        Check(PlcTagToolLogic.AddressesOverlap("%MW10", "%MB11"), "%MW10 overlaps %MB11");
+        Check(!PlcTagToolLogic.AddressesOverlap("%MW10", "%MB12"), "%MW10 does not overlap %MB12");
+        Check(!PlcTagToolLogic.AddressesOverlap("%MW10", "%M9.7"), "%MW10 does not overlap %M9.7");
+        Check(PlcTagToolLogic.AddressesOverlap("%M10.7", "%MB10"), "%M10.7 overlaps %MB10");
+        Check(!PlcTagToolLogic.AddressesOverlap("%IW10", "%QW10"), "inputs and outputs do not overlap");
+        Check(PlcTagToolLogic.AddressesOverlap("%E1.0", "%IB1"), "German E is the input area");
+        Check(PlcTagToolLogic.AddressesOverlap("%ML8", "%MD12"), "%ML8 covers bytes 8 to 15");
+        Check(!PlcTagToolLogic.AddressesOverlap(null, "%M0.0") && !PlcTagToolLogic.AddressesOverlap("%DB1.DBX0.0", "%M0.0"),
+            "addresses that cannot be parsed never overlap");
+        Check(PlcTagToolLogic.SameAddress("%MW010", "%MW10") && PlcTagToolLogic.SameAddress("%A0.1", "%Q0.1") &&
+              !PlcTagToolLogic.SameAddress("%MW10", "%MD10"), "same address ignores leading zeros and mnemonics, not width");
+    }
+
+    private static void TestDataTypeComparison()
+    {
+        Check(PlcTagToolLogic.SameDataType("TOD", "Time_Of_Day"), "TOD is Time_Of_Day");
+        Check(PlcTagToolLogic.SameDataType("int", "Int"), "data types compare ignoring case");
+        Check(PlcTagToolLogic.SameDataType("Array[0..7] of Bool", "Array[0..7]  of  Bool"), "whitespace does not matter");
+        Check(PlcTagToolLogic.SameDataType("\"typeMotor\"", "typeMotor"), "quotes do not matter");
+        Check(!PlcTagToolLogic.SameDataType("Int", "DInt"), "different types differ");
+    }
+
+    private static void TestNamespace()
+    {
+        var names = new PlcTagNamespace(new[]
+        {
+            new KeyValuePair<string, string>("FB_Conveyor", "program block"),
+            new KeyValuePair<string, string>("Axis_1", "technology object"),
+            new KeyValuePair<string, string>("K_Max", "user constant in tag table 'Konst'")
+        });
+        names.SetTag("Motor_Run", "IO", "%Q0.0");
+        names.SetTag("Speed", "Drive", "%MW10");
+        Check(names.FindCollision("fb_conveyor", null) == "program block", "a tag name clashes with a block");
+        Check(names.FindCollision("AXIS_1", null) == "technology object", "a tag name clashes with a technology object");
+        Check(names.FindCollision("motor_run", null).Contains("IO"), "a tag name clashes with another tag and names its table");
+        Check(names.FindCollision("MOTOR_RUN", "Motor_Run") == null, "a case-only rename of the tag itself is allowed");
+        Check(names.FindCollision("k_max", "Motor_Run") != null, "a rename onto a constant clashes");
+        names.RenameTag("Motor_Run", "M1_Run");
+        Check(names.FindCollision("Motor_Run", null) == null && names.FindCollision("m1_run", null) != null, "a rename frees the old name");
+        names.RemoveTag("M1_Run");
+        Check(names.FindCollision("M1_Run", null) == null, "a delete frees the name");
+        Check(names.FindOverlaps("%M11.0", "Flag").Count == 1 && names.FindOverlaps("%M11.0", "Flag")[0].Contains("Speed"),
+            "an overlapping address names the other tag");
+        Check(names.FindOverlaps("%MW10", "Speed").Count == 0, "a tag does not overlap itself");
+    }
+
+    private static PlcTagStep Step(string action, string tag, string before, string after, string path)
+    {
+        return new PlcTagStep { Action = action, TagName = tag, BeforeName = before, AfterName = after, AfterTablePath = path };
+    }
+
+    private static void TestNetEffect()
+    {
+        Dictionary<string, string> expected = PlcTagToolLogic.ExpectedTagLocations(new[]
+        {
+            Step("create", "X", null, "X", "T1"),
+            Step("move", "X", "X", "X", "T2")
+        });
+        Check(expected.Count == 1 && expected["X"] == "T2", "create then move expects the tag in the target table");
+        expected = PlcTagToolLogic.ExpectedTagLocations(new[]
+        {
+            Step("delete", "A", "A", null, null),
+            Step("create", "A", null, "A", "T2")
+        });
+        Check(expected["A"] == "T2", "delete then create expects the new tag");
+        expected = PlcTagToolLogic.ExpectedTagLocations(new[]
+        {
+            Step("update", "A", "A", "B", "T"),
+            Step("update", "B", "B", "C", "T")
+        });
+        Check(expected["A"] == null && expected["B"] == null && expected["C"] == "T", "a rename chain expects only the last name");
+        expected = PlcTagToolLogic.ExpectedTagLocations(new[]
+        {
+            Step("create", "A", null, "A", "T"),
+            Step("delete", "A", "A", null, null)
+        });
+        Check(expected.ContainsKey("A") && expected["A"] == null, "create then delete expects no tag");
+    }
+
+    private static void TestQuotes()
+    {
+        Check(PlcTagToolLogic.ValidateOperation(Op("create", o => { o.TagName = "\"Motor\""; o.DataType = "Bool"; o.LogicalAddress = "%M0.0"; }))
+                  .Contains("without double quotes"), "a quoted tag_name is rejected before TIA is touched");
+        Check(PlcTagToolLogic.ValidateOperation(Op("update", o => o.NewName = "Pump\"1")).Contains("new_name"), "a quote in new_name is rejected");
+        Check(PlcTagToolLogic.ValidateOperation(Op("delete", o => o.TagName = "\"A\"")).Contains("tag_name"), "a quoted lookup name is rejected");
     }
 
     private static void ExpectError(ToolRegistry registry, string tool, string json, string fragment)

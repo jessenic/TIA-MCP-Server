@@ -1,6 +1,6 @@
 {
   "name": "tia_create_plc_tag",
-  "description": "Create one PLC tag in an exact tag table with data type, logical address, optional comment and HMI/OPC UA access flags. Never overwrites: fails when any tag or constant in the PLC already has the name (case-insensitive). Warns when another tag uses the same address. Runs in one TIA Portal transaction: if anything fails nothing is changed. Every written value is read back.",
+  "description": "Create one PLC tag in an exact tag table with data type, logical address, optional comment and HMI/OPC UA access flags. Never overwrites: fails when the name is already used anywhere in the CPU (tags, constants, blocks, PLC data types, technology objects; case-insensitive). Warns when another tag\u0027s address overlaps the new one. Runs in one TIA Portal transaction: if anything fails nothing is changed. Every written value is read back.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -56,6 +56,11 @@
       "external_writable": {
         "type": "boolean",
         "description": "Writable from HMI/OPC UA/Web API."
+      },
+      "dry_run": {
+        "type": "boolean",
+        "description": "Create the tag and roll it back.",
+        "default": false
       }
     },
     "required": [

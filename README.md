@@ -5,12 +5,12 @@
 [![Protocol](https://img.shields.io/badge/MCP-2024--11--05-blue.svg)](https://modelcontextprotocol.io)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.8%20x64-512BD4.svg)](https://dotnet.microsoft.com)
 [![Version](https://img.shields.io/badge/Version-v2.15.0-blue.svg)](#version-history--bug-fixes)
-[![Tools](https://img.shields.io/badge/Tools-155%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-155-tools)
+[![Tools](https://img.shields.io/badge/Tools-160%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-160-tools)
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
 A high-performance, persistent **Model Context Protocol (MCP)** server providing AI coding agents (such as **Google Antigravity**, **Claude Desktop**, **Cursor**, and **VS Code**) with direct programmatic control over **Siemens TIA Portal V21** and **S7-PLCSIM Advanced V8.0**.
 
-Equipped with **155 specialized industrial automation tools**, this server bridges generative AI with deterministic industrial hardware and software—enabling automated PLC logic authoring, model-based architecture ingestion (Draw.io / PlantUML / Mermaid), automated design-to-HMI pipelines (Figma to WinCC Unified), live simulation memory I/O, and automated Hardware-in-the-Loop (HIL) sequence verification with telemetry report generation.
+Equipped with **160 specialized industrial automation tools**, this server bridges generative AI with deterministic industrial hardware and software—enabling automated PLC logic authoring, model-based architecture ingestion (Draw.io / PlantUML / Mermaid), automated design-to-HMI pipelines (Figma to WinCC Unified), live simulation memory I/O, and automated Hardware-in-the-Loop (HIL) sequence verification with telemetry report generation.
 
 ---
 
@@ -69,7 +69,7 @@ flowchart TD
     subgraph SERVER["⚡ TiaOpennessMcp Server (Persistent Daemon)"]
         TransportStdio["MCP stdio Handler<br/>Framing & JSON-RPC"]
         TransportHttp["HTTP / SSE Engine<br/>Port 5001"]
-        ToolRegistry["Tool Registry<br/>155 Industrial Automation Tools"]
+        ToolRegistry["Tool Registry<br/>160 Industrial Automation Tools"]
         TiaMgr["TiaManager (Singleton)<br/>Openness COM Bridge"]
         PlcSimMgr["PlcSimManager (Singleton)<br/>PLCSIM API V8.0 Bridge"]
     end
@@ -249,9 +249,9 @@ runtime compiler verdict. Use runtime validation for final visual sign-off.
 - **Not possible through Openness V21**: installing GSD/GSDML files (do it in TIA Portal: *Options > Manage general station description files (GSD)*), Siemens Startdrive drives in CAx files, and downloading to devices (deliberately not offered).
 
 ### 10. PLC Tag Editing (5 Tools)
-- **Create, change, delete, move**: `tia_create_plc_tag`, `tia_update_plc_tag` (in-place rename keeps the references in blocks and HMI tags), `tia_delete_plc_tag` (lists cross-references and refuses a used tag by default; `dry_run`), `tia_move_plc_tag` and `tia_apply_plc_tag_batch` (up to 500 operations).
-- **One transaction per call**: if any operation fails, TIA Portal rolls the whole call back. Every written value is read back; `dry_run` on move and batch runs the changes and rolls them back.
-- **Checks first**: tag names are unique in the PLC (compared case-insensitively), the address width must fit an elementary data type, and comments go to the editing language or to named cultures.
+- **Create, change, delete, move**: `tia_create_plc_tag`, `tia_update_plc_tag` (in place; a rename gets the same whole-CPU name check and Unified HMI reference report as `tia_rename_plc_tag`), `tia_delete_plc_tag` (lists cross-references and Unified HMI tags and refuses a used tag by default; `dry_run`), `tia_move_plc_tag` and `tia_apply_plc_tag_batch` (up to 500 operations).
+- **One transaction per call**: if any operation fails, TIA Portal rolls the whole call back. Every written value is read back; `dry_run` runs the changes and rolls them back.
+- **Checks first**: a new tag name must be free in the whole CPU (tags, constants, blocks, PLC data types, technology objects; compared case-insensitively), the address width must fit an elementary data type, overlapping addresses are reported, and comments go to the editing language or to named cultures.
 
 ### 11. Technology Objects (4 Tools)
 - **List and read**: `tia_list_technology_objects` lists the PLC's *Technology objects* folder with type, version, DB number and folder. `tia_get_technology_object_parameters` reads parameters by their *Name in Openness* with value and CLR type.
@@ -559,9 +559,9 @@ stateDiagram-v2
 | 154 | `hmi_check_item_layers` | HMI Screen | `project_path`, `screen_name` | Find screen items without a layer (issue #23) by reading the saved `System\PEData.plf` offline; changes nothing. |
 | 155 | `tia_rename_plc_tag` | PLC Tags | `tag_name`, `new_name`, `plc_name`, `table_name`, `group_path`, `on_conflict`, `dry_run` | Rename one PLC tag in place after a whole-CPU name check; lists and reads back the Unified HMI tags that use it. |
 | 156 | `tia_create_plc_tag` | PLC Tags | `table_name`, `tag_name`, `data_type`, `logical_address`, `comment` | Create a PLC tag; never overwrites, checks the address width. |
-| 157 | `tia_update_plc_tag` | PLC Tags | `table_name`, `tag_name`, `new_name`, `data_type`, `logical_address`, `comment` | Rename in place (keeps references) or change type, address, comment and access flags; read back. |
-| 158 | `tia_delete_plc_tag` | PLC Tags | `table_name`, `tag_name`, `on_referenced`, `dry_run` | Delete a tag after listing its cross-references; a used tag is refused by default. |
-| 159 | `tia_move_plc_tag` | PLC Tags | `table_name`, `tag_name`, `target_table_name` | Move a tag to another tag table with all its properties. |
+| 157 | `tia_update_plc_tag` | PLC Tags | `table_name`, `tag_name`, `new_name`, `data_type`, `logical_address`, `comment` | Change type, address, comment, access flags or the name in place (whole-CPU name check, HMI reference report); read back. |
+| 158 | `tia_delete_plc_tag` | PLC Tags | `table_name`, `tag_name`, `on_referenced`, `dry_run` | Delete a tag after listing its cross-references and Unified HMI tags; a used tag is refused by default. |
+| 159 | `tia_move_plc_tag` | PLC Tags | `table_name`, `tag_name`, `target_table_name` | Move a tag to another tag table (delete + create with name, type, address, comments and access flags). |
 | 160 | `tia_apply_plc_tag_batch` | PLC Tags | `operations`, `dry_run` | Several tag creates, updates, deletes and moves in one transaction: all or nothing. |
 
 ---
@@ -902,7 +902,7 @@ Options:
   --pid <pid>                            Attach to specific TIA Portal process ID
   --config <path>, -c <path>             Load specific config.json file
   --test                                 Execute rapid TIA Portal connectivity test
-  --export-schemas [dir]                 Export all 155 MCP tool JSON schemas
+  --export-schemas [dir]                 Export all 160 MCP tool JSON schemas
   --render-hmi INPUT --output OUTPUT     Offline PNG/overlay/layout JSON rendering
     [--screen GROUP/NAME] [--language en-US] [--scale 2]
   --register-whitelist                   Register SHA-256 hash in Siemens AllowList
@@ -937,6 +937,8 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 * Added PLC tag editing: `tia_create_plc_tag`, `tia_update_plc_tag` (in-place rename through `PlcTag.Name`, data type, address, comment, access flags), `tia_delete_plc_tag` (cross-reference check, `on_referenced`, `dry_run`), `tia_move_plc_tag` and `tia_apply_plc_tag_batch`. Each call runs in one Openness transaction and is rolled back when an operation fails; every written value is read back.
 * Fixed `tia_get_tags` and `tia_get_plc_tag_info` returning every tag comment empty: the comment is now read from the multilingual text (editing language, then reference language). `tia_get_plc_tag_info` also returns `Comments` by culture and the access flags.
 * Tested against TIA Portal V21 on a copy of an S7-1200 project: create, collision, address warning, update and rename (the using SCL block recompiled without errors), delete refused for a used tag, forced delete ("Tag not defined" on compile), move of used tags (blocks stayed consistent), batch commit and batch rollback. Moving a tag used in LAD/FBD or by HMI tags was not tested.
+* Review fixes to the PLC tag editing tools before release (tested offline only): a new name is checked against the whole CPU like `tia_rename_plc_tag` (blocks, PLC data types, system objects and technology objects too); a rename through `tia_update_plc_tag` or a batch reports the Unified HMI tags and whether they followed; delete and move count Unified HMI tags as uses and refuse a safety tag move; a failed cross-reference read is reported instead of failing the call; a batch dry run now really deletes inside the rolled-back transaction, so later operations see it; the check after commit looks at the net result, so a valid batch such as create then move is no longer reported as failed; overlapping addresses (`%M11.0` with `%MW10`) are warned about; leading zeros in addresses and `TOD`/`Time_Of_Day` no longer fail the read-back; names with double quotes, unknown batch fields and non-boolean `dry_run` values are rejected; `tia_create_plc_tag` and `tia_update_plc_tag` have `dry_run`.
+* Fixed `tia_get_project_info` returning the type name instead of the project comment.
 
 ### [v2.15.0] - 2026-12-18
 * SIMATIC SD (`.s7dcl`, with `.s7res` for multilingual texts) is the default block and type format. `tia_get_block_code` and `tia_get_plc_type` return SD with `format: "auto"` and fall back to generated source, then SimaticML (STL and GRAPH blocks); `format` `"simatic_sd"`, `"source"` or `"xml"` returns only that format, and `include_xml: true` adds SimaticML in `XmlContent`.

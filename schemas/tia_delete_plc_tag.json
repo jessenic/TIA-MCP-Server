@@ -1,6 +1,6 @@
 {
   "name": "tia_delete_plc_tag",
-  "description": "Delete one PLC tag by exact name from an exact tag table. Lists the tag\u0027s cross-references (blocks, HMI tags) first and by default refuses to delete a tag that is used; to give a used tag a new name use tia_update_plc_tag instead, which keeps the references. dry_run reports the tag and its references without deleting.",
+  "description": "Delete one PLC tag by exact name from an exact tag table. Lists the tag\u0027s uses first: TIA Portal\u0027s cross-references and the Unified HMI tags whose PLC tag names it. By default refuses to delete a tag that is used or whose cross-references cannot be read; to give a used tag a new name use tia_rename_plc_tag instead, which keeps the references. dry_run reports the tag and its uses without deleting.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -22,7 +22,7 @@
       },
       "on_referenced": {
         "type": "string",
-        "description": "What to do when the tag is used (has cross-references) or its use cannot be read: \u0027fail\u0027 refuses, \u0027ignore\u0027 does the delete anyway. Default \u0027fail\u0027.",
+        "description": "What to do when the tag is used (cross-references or Unified HMI tags) or its cross-references cannot be read: \u0027fail\u0027 refuses, \u0027ignore\u0027 does the delete anyway. Default \u0027fail\u0027.",
         "enum": [
           "fail",
           "ignore"

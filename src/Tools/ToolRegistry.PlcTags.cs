@@ -16,7 +16,8 @@ namespace TiaOpennessMcp.Tools
         {
             Register("tia_create_plc_tag",
                 "Create one PLC tag in an exact tag table with data type, logical address, optional comment and HMI/OPC UA access flags. " +
-                "Never overwrites: fails when any tag or constant in the PLC already has the name (case-insensitive). Warns when another tag uses the same address." +
+                "Never overwrites: fails when the name is already used anywhere in the CPU (tags, constants, blocks, PLC data types, technology objects; case-insensitive). " +
+                "Warns when another tag's address overlaps the new one." +
                 TagTransactionNote,
                 schema =>
                 {
@@ -25,14 +26,17 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["data_type"] = new ToolProperty { Type = "string", Description = "Data type, e.g. Bool, Int, Word, Real or a PLC data type name." };
                     schema.Properties["logical_address"] = new ToolProperty { Type = "string", Description = "Address such as %I1.5, %Q0.0, %M10.0, %IW64 or %MD100; the '%' may be omitted." };
                     AddTagPropertyEditProperties(schema.Properties);
+                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Create the tag and roll it back.", Default = false };
                     schema.Required = new List<string> { "table_name", "tag_name", "data_type", "logical_address" };
                 },
                 args => RunTagOperation("create_plc_tag", args, "create"));
 
             Register("tia_update_plc_tag",
-                "Change one PLC tag in place: rename (new_name; blocks and HMI tags keep their references), data type, logical address, comment and " +
-                "external_accessible/visible/writable. Only the given values change. A new name must not be used by any tag or constant in the PLC." +
-                TagTransactionNote,
+                "Change one PLC tag in place: data type, logical address, comment, external_accessible/visible/writable and optionally its name (new_name). " +
+                "Only the given values change. A new name gets the same whole-CPU name check as tia_rename_plc_tag; TIA Portal updates the uses in program blocks " +
+                "and Unified HMI tags on an integrated connection to this PLC, and the result lists the HMI tags (HmiReferences) and whether they followed. " +
+                "For a rename on its own, prefer tia_rename_plc_tag." +
+                TagTransactionNote + " dry_run runs the change and rolls it back.",
                 schema =>
                 {
                     AddTagLocationProperties(schema.Properties);
@@ -41,14 +45,15 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["data_type"] = new ToolProperty { Type = "string", Description = "New data type." };
                     schema.Properties["logical_address"] = new ToolProperty { Type = "string", Description = "New address such as %I1.5 or %QW64." };
                     AddTagPropertyEditProperties(schema.Properties);
+                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Run the change and roll it back.", Default = false };
                     schema.Required = new List<string> { "table_name", "tag_name" };
                 },
                 args => RunTagOperation("update_plc_tag", args, "update"));
 
             Register("tia_delete_plc_tag",
-                "Delete one PLC tag by exact name from an exact tag table. Lists the tag's cross-references (blocks, HMI tags) first and by default " +
-                "refuses to delete a tag that is used; to give a used tag a new name use tia_update_plc_tag instead, which keeps the references. " +
-                "dry_run reports the tag and its references without deleting.",
+                "Delete one PLC tag by exact name from an exact tag table. Lists the tag's uses first: TIA Portal's cross-references and the Unified HMI tags " +
+                "whose PLC tag names it. By default refuses to delete a tag that is used or whose cross-references cannot be read; to give a used tag a new name " +
+                "use tia_rename_plc_tag instead, which keeps the references. dry_run reports the tag and its uses without deleting.",
                 schema =>
                 {
                     AddTagLocationProperties(schema.Properties);
@@ -59,15 +64,17 @@ namespace TiaOpennessMcp.Tools
                 },
                 args =>
                 {
+                    CheckTagOperationFieldKinds(args, "");
                     PlcTagOperation operation = ReadTagOperation(args, "delete");
                     var result = TiaManager.Instance.DeletePlcTagWithReferenceCheck(
-                        GetStringProp(args, "plc_name"), operation, GetBoolProp(args, "dry_run", false));
+                        GetStringProp(args, "plc_name"), operation, GetStrictDryRun(args));
                     return CallToolResult.Json(result, isError: !result.Success);
                 });
 
             Register("tia_move_plc_tag",
                 "Move one PLC tag to another tag table. Openness has no move, so the tag is deleted and created again in the target table with the same name, " +
-                "data type, address, comments and access flags in one transaction; blocks that use it keep working (they find it by name). The tag's references are listed; " +
+                "data type, address, comments and access flags in one transaction; other tag data such as ProDiag supervisions is not carried over, and safety (F) tags " +
+                "are refused. Program blocks find the tag again by name (run tia_compile). The tag's uses (cross-references and Unified HMI tags) are listed; " +
                 "on_referenced 'fail' refuses to move a used tag." +
                 TagTransactionNote + " dry_run checks the move in TIA Portal and rolls it back.",
                 schema =>
@@ -84,7 +91,8 @@ namespace TiaOpennessMcp.Tools
 
             Register("tia_apply_plc_tag_batch",
                 "Apply several PLC tag changes (create, update, delete, move) in order in one TIA Portal transaction: all or nothing. Each operation takes the " +
-                "same fields as the single-tag tool for its action; later operations see the effect of earlier ones. dry_run runs the whole batch and rolls it back.",
+                "same fields as the single-tag tool for its action; later operations see the effect of earlier ones. Unknown fields are rejected. " +
+                "dry_run runs the whole batch and rolls it back.",
                 schema =>
                 {
                     schema.Properties["plc_name"] = new ToolProperty { Type = "string", Description = PlcSoftwareNameDescription };
@@ -97,7 +105,7 @@ namespace TiaOpennessMcp.Tools
                         ["logical_address"] = new ToolProperty { Type = "string", Description = "create (required) and update." },
                         ["target_table_name"] = new ToolProperty { Type = "string", Description = "move: target tag table." },
                         ["target_group_path"] = new ToolProperty { Type = "string", Description = "move: group path of the target table." },
-                        ["on_referenced"] = new ToolProperty { Type = "string", Description = "delete: 'fail' (default) or 'ignore'; move: 'ignore' (default) or 'fail'.", Enum = new List<string>(PlcTagToolLogic.OnReferencedValues) }
+                        ["on_referenced"] = new ToolProperty { Type = "string", Description = "delete: 'fail' (default) or 'ignore'; move: 'ignore' (default) or 'fail'. Uses are cross-references and Unified HMI tags.", Enum = new List<string>(PlcTagToolLogic.OnReferencedValues) }
                     };
                     AddTagLocationProperties(item, includePlc: false);
                     AddTagPropertyEditProperties(item);
@@ -109,7 +117,8 @@ namespace TiaOpennessMcp.Tools
                         {
                             Type = "object",
                             Properties = item,
-                            Required = new List<string> { "action", "table_name", "tag_name" }
+                            Required = new List<string> { "action", "table_name", "tag_name" },
+                            AdditionalProperties = false
                         }
                     };
                     schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Run every operation in TIA Portal and roll the transaction back.", Default = false };
@@ -125,21 +134,78 @@ namespace TiaOpennessMcp.Tools
                     {
                         if (element.ValueKind != JsonValueKind.Object)
                             throw new ArgumentException($"operations[{index}] must be an object.");
-                        operations.Add(ReadTagOperation(element, GetStringProp(element, "action") ?? ""));
+                        foreach (JsonProperty property in element.EnumerateObject())
+                        {
+                            if (!TagOperationFields.Contains(property.Name))
+                                throw new ArgumentException($"operations[{index}]: unknown field '{property.Name}'. Allowed: {string.Join(", ", TagOperationFields)}.");
+                        }
+                        CheckTagOperationFieldKinds(element, $"operations[{index}].");
+                        try
+                        {
+                            operations.Add(ReadTagOperation(element, GetStringProp(element, "action") ?? ""));
+                        }
+                        catch (ArgumentException ex)
+                        {
+                            throw new ArgumentException($"operations[{index}].{ex.Message}");
+                        }
                         index++;
                     }
                     var result = TiaManager.Instance.ApplyPlcTagOperations(
-                        "apply_plc_tag_batch", GetStringProp(args, "plc_name"), operations, GetBoolProp(args, "dry_run", false));
+                        "apply_plc_tag_batch", GetStringProp(args, "plc_name"), operations, GetStrictDryRun(args));
                     return CallToolResult.Json(result, isError: !result.Success);
                 });
         }
 
         private CallToolResult RunTagOperation(string operationName, JsonElement? args, string action)
         {
+            CheckTagOperationFieldKinds(args, "");
             PlcTagOperation operation = ReadTagOperation(args, action);
             var result = TiaManager.Instance.ApplyPlcTagOperations(operationName, GetStringProp(args, "plc_name"),
-                new List<PlcTagOperation> { operation }, GetBoolProp(args, "dry_run", false));
+                new List<PlcTagOperation> { operation }, GetStrictDryRun(args));
             return CallToolResult.Json(result, isError: !result.Success);
+        }
+
+        private static readonly string[] TagOperationStringFields =
+        {
+            "action", "table_name", "group_path", "tag_name", "new_name", "data_type", "logical_address",
+            "target_table_name", "target_group_path", "on_referenced", "plc_name"
+        };
+
+        private static readonly string[] TagOperationBoolFields = { "external_accessible", "external_visible", "external_writable" };
+
+        private static readonly HashSet<string> TagOperationFields = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "action", "table_name", "group_path", "tag_name", "new_name", "data_type", "logical_address", "comment",
+            "external_accessible", "external_visible", "external_writable", "target_table_name", "target_group_path", "on_referenced"
+        };
+
+        // A wrong JSON type is an error that names the field, never a silently dropped value.
+        private static void CheckTagOperationFieldKinds(JsonElement? element, string prefix)
+        {
+            if (!element.HasValue || element.Value.ValueKind != JsonValueKind.Object) return;
+            foreach (string field in TagOperationStringFields)
+            {
+                if (element.Value.TryGetProperty(field, out JsonElement value) &&
+                    value.ValueKind != JsonValueKind.String && value.ValueKind != JsonValueKind.Null)
+                    throw new ArgumentException($"{prefix}{field} must be a string.");
+            }
+            foreach (string field in TagOperationBoolFields)
+            {
+                if (element.Value.TryGetProperty(field, out JsonElement value) &&
+                    value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False)
+                    throw new ArgumentException($"{prefix}{field} must be true or false.");
+            }
+        }
+
+        // dry_run must be a JSON boolean: a string such as "true" would otherwise run the changes for real.
+        private static bool GetStrictDryRun(JsonElement? args)
+        {
+            if (!args.HasValue || args.Value.ValueKind != JsonValueKind.Object || !args.Value.TryGetProperty("dry_run", out JsonElement value) ||
+                value.ValueKind == JsonValueKind.Null)
+                return false;
+            if (value.ValueKind == JsonValueKind.True) return true;
+            if (value.ValueKind == JsonValueKind.False) return false;
+            throw new ArgumentException("dry_run must be true or false.");
         }
 
         private static void AddTagLocationProperties(Dictionary<string, ToolProperty> properties, bool includePlc = true)
@@ -170,7 +236,7 @@ namespace TiaOpennessMcp.Tools
         private static ToolProperty OnReferencedProperty(string verb, string defaultValue) => new ToolProperty
         {
             Type = "string",
-            Description = $"What to do when the tag is used (has cross-references) or its use cannot be read: 'fail' refuses, 'ignore' does the {verb} anyway. Default '{defaultValue}'.",
+            Description = $"What to do when the tag is used (cross-references or Unified HMI tags) or its cross-references cannot be read: 'fail' refuses, 'ignore' does the {verb} anyway. Default '{defaultValue}'.",
             Enum = new List<string>(PlcTagToolLogic.OnReferencedValues),
             Default = defaultValue
         };

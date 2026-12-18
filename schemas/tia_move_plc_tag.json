@@ -1,6 +1,6 @@
 {
   "name": "tia_move_plc_tag",
-  "description": "Move one PLC tag to another tag table. Openness has no move, so the tag is deleted and created again in the target table with the same name, data type, address, comments and access flags in one transaction; blocks that use it keep working (they find it by name). The tag\u0027s references are listed; on_referenced \u0027fail\u0027 refuses to move a used tag. Runs in one TIA Portal transaction: if anything fails nothing is changed. Every written value is read back. dry_run checks the move in TIA Portal and rolls it back.",
+  "description": "Move one PLC tag to another tag table. Openness has no move, so the tag is deleted and created again in the target table with the same name, data type, address, comments and access flags in one transaction; other tag data such as ProDiag supervisions is not carried over, and safety (F) tags are refused. Program blocks find the tag again by name (run tia_compile). The tag\u0027s uses (cross-references and Unified HMI tags) are listed; on_referenced \u0027fail\u0027 refuses to move a used tag. Runs in one TIA Portal transaction: if anything fails nothing is changed. Every written value is read back. dry_run checks the move in TIA Portal and rolls it back.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -30,7 +30,7 @@
       },
       "on_referenced": {
         "type": "string",
-        "description": "What to do when the tag is used (has cross-references) or its use cannot be read: \u0027fail\u0027 refuses, \u0027ignore\u0027 does the move anyway. Default \u0027ignore\u0027.",
+        "description": "What to do when the tag is used (cross-references or Unified HMI tags) or its cross-references cannot be read: \u0027fail\u0027 refuses, \u0027ignore\u0027 does the move anyway. Default \u0027ignore\u0027.",
         "enum": [
           "fail",
           "ignore"

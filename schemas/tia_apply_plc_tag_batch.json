@@ -1,6 +1,6 @@
 {
   "name": "tia_apply_plc_tag_batch",
-  "description": "Apply several PLC tag changes (create, update, delete, move) in order in one TIA Portal transaction: all or nothing. Each operation takes the same fields as the single-tag tool for its action; later operations see the effect of earlier ones. dry_run runs the whole batch and rolls it back.",
+  "description": "Apply several PLC tag changes (create, update, delete, move) in order in one TIA Portal transaction: all or nothing. Each operation takes the same fields as the single-tag tool for its action; later operations see the effect of earlier ones. Unknown fields are rejected. dry_run runs the whole batch and rolls it back.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -51,7 +51,7 @@
             },
             "on_referenced": {
               "type": "string",
-              "description": "delete: \u0027fail\u0027 (default) or \u0027ignore\u0027; move: \u0027ignore\u0027 (default) or \u0027fail\u0027.",
+              "description": "delete: \u0027fail\u0027 (default) or \u0027ignore\u0027; move: \u0027ignore\u0027 (default) or \u0027fail\u0027. Uses are cross-references and Unified HMI tags.",
               "enum": [
                 "fail",
                 "ignore"
@@ -99,7 +99,8 @@
             "action",
             "table_name",
             "tag_name"
-          ]
+          ],
+          "additionalProperties": false
         }
       },
       "dry_run": {

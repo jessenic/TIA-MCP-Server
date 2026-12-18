@@ -2518,62 +2518,85 @@ Create, change, delete and move PLC tags in tag tables. Common rules:
 
 * `table_name` (exact) and `tag_name` (exact, case-sensitive) are required; `group_path` selects a table inside a
   tag-table group (omit or `""` for the root group); `plc_name` is needed when the project has several PLCs.
-* Tag names are unique in the whole PLC: a new name must not be used by any tag, user constant or system constant in
-  any tag table (compared case-insensitively). Existing tags are never overwritten.
+* A new name (`create`, `update` with `new_name`) gets the same whole-CPU check as `tia_rename_plc_tag`: it must not be
+  used by any tag, user or system constant, program block, PLC data type, system block or type, or technology object
+  (compared case-insensitively). Existing tags are never overwritten. Names containing a double quote are rejected;
+  pass the bare name.
 * `logical_address` is a bit (`%I1.5`, `%M10.0`) or byte/word/dword/lword address (`%IB2`, `%QW64`, `%MD100`,
-  `%ML8`); the `%` may be omitted and the letters are upper-cased. German mnemonics (`%E`, `%A`) are accepted.
-  For elementary types the width is checked first (Bool needs a bit address, Int a word, Real a dword...), because
-  TIA Portal itself accepts e.g. a Bool at `%MW210` and only marks it in the tag table. A warning names other tags at
-  the same address.
+  `%ML8`); the `%` may be omitted, the letters are upper-cased and leading zeros are dropped (`%MW010` → `%MW10`).
+  German mnemonics (`%E`, `%A`) are accepted and compared as `%I`, `%Q`. For elementary types the width is checked
+  first (Bool needs a bit address, Int a word, Real a dword...), because TIA Portal itself accepts e.g. a Bool at
+  `%MW210` and only marks it in the tag table. A warning names every other tag whose memory overlaps the address
+  (`%M11.0` and `%MD8` both overlap `%MW10`).
 * `comment` is a string for the project's editing language, or an object of culture name to text, e.g.
   `{"de-DE": "Motorschutz", "en-US": "Motor protection"}`. Only the project's active languages can be written.
 * `external_accessible`, `external_visible`, `external_writable` set the *Accessible / Visible / Writable from HMI/OPC UA/Web API*
   flags. TIA Portal clears visible and writable when accessible is cleared; the read-back shows the result.
 * Every call runs in one Openness transaction (`ExclusiveAccess` + `Transaction`). When any operation fails, nothing is
-  committed and TIA Portal rolls the project back; after commit or rollback the touched tags are read again and a
-  `Verification ...` warning reports any difference. Each operation returns `Before` and `After` snapshots (name, type,
-  address, `Comment`, `Comments` by culture, access flags, table and group).
-* Result: `Success`, `Status` (`applied`, `dry_run`, `invalid_input`, `not_found`, `collision`, `referenced`,
-  `references_unknown`, `verification_failed`, `api_failure`), `Committed`, `Message`, `Operations[]` and `Warnings`.
+  committed and TIA Portal rolls the project back; the operations that had run are then `rolled_back`. After a commit
+  the net result of the operations is read again (a later operation may change what an earlier one wrote); after a
+  rollback every touched tag must be as before, including comments and access flags. A difference is a
+  `Verification ...` warning. Each operation returns `Before` and `After` snapshots (name, type, address, `Comment`,
+  `Comments` by culture, access flags, table and group). Data types and addresses are compared the way TIA Portal
+  stores them (`TOD` is `Time_Of_Day`).
+* `dry_run` (every tool) runs the operations in TIA Portal and rolls the transaction back; the operations are then
+  `checked`. A dry-run `tia_delete_plc_tag` only reports the tag and its uses.
+* `dry_run` and the `external_*` flags must be JSON booleans and the names JSON strings; anything else is an error,
+  never a silently ignored value.
+* Result: `Success`, `Status` (`applied`, `applied_with_stale_references`, `dry_run`, `invalid_input`, `not_found`,
+  `collision`, `referenced`, `references_unknown`, `verification_failed`, `rollback_unverified`, `api_failure`),
+  `Committed`, `StaleHmiReferenceCount`, `Message`, `Operations[]` and `Warnings`.
 
 ### `tia_create_plc_tag`
 - **Parameters:** `table_name`, `tag_name`, `data_type`, `logical_address` (required); `comment`, `external_accessible`,
-  `external_visible`, `external_writable`, `group_path`, `plc_name`.
+  `external_visible`, `external_writable`, `dry_run`, `group_path`, `plc_name`.
 - **Sample:** `{"table_name": "Default tag table", "tag_name": "M1_Overload", "data_type": "Bool", "logical_address": "%I1.4", "comment": "Motor M1 overload relay"}`
 
 ### `tia_update_plc_tag`
 - Changes only the values given: `new_name` (renames in place through `PlcTag.Name`), `data_type`, `logical_address`,
-  `comment`, `external_*`. A rename keeps the references in blocks and HMI tags: TIA marks the using blocks
-  inconsistent and the next `tia_compile` recompiles them with the new name. When only `data_type` or only
+  `comment`, `external_*`; `dry_run` runs the change and rolls it back. When only `data_type` or only
   `logical_address` is given, the width check uses the other value from the tag; give both to change e.g. a Bool at
   `%M210.0` into an Int at `%MW210`.
+- A rename gets the same safety net as `tia_rename_plc_tag`: the whole-CPU name check, a warning for a safety (F)
+  tag, and `HmiReferences`: the Unified HMI tags whose PLC tag named the old name, with `PlcMatch` and whether TIA
+  rewrote them (`Updated`, read after the commit). TIA Portal updates the uses in program blocks (the next
+  `tia_compile` recompiles them) and Unified HMI tags on an integrated connection to this PLC. HMI tags that still
+  name the old name are counted in `StaleHmiReferenceCount` (status `applied_with_stale_references`). Not updated:
+  HMI scripts that name the tag in a string, alarm and other texts, exports made before the rename and symbolic
+  paths used with PLCSIM or online tools. For a rename on its own, prefer `tia_rename_plc_tag`.
 - **Sample:** `{"table_name": "Default tag table", "tag_name": "Input_I16_1", "new_name": "DI_Spare_I16_1", "comment": "Spare"}`
 
 ### `tia_delete_plc_tag`
 - **Parameters:** `table_name`, `tag_name` (required); `on_referenced` (`fail` default, `ignore`), `dry_run` (default
   `false`), `group_path`, `plc_name`.
-- Lists the tag's "used by" cross-references (`References`: object path, type, location such as
-  `@FB_Alarms ▶ Ln: 17 Cl: 22`, access) through TIA's `CrossReferenceService` and refuses a used tag
-  (`referenced`) or one whose references cannot be read (`references_unknown`) unless `on_referenced` is `ignore`.
-  A deleted tag that is still used makes the using blocks fail to compile ("Tag ... not defined"); to give a used tag
-  a new name use `tia_update_plc_tag` instead. `dry_run` reports the tag and its references and changes nothing.
+- Lists the tag's uses (`References`): the "used by" cross-references from TIA's `CrossReferenceService` (object path,
+  type, location such as `@FB_Alarms ▶ Ln: 17 Cl: 22`, access) and the Unified HMI tags whose PLC tag names it
+  (type `Unified HMI tag`; HMI tags on a connection to another PLC are only mentioned in a warning). Refuses a used tag
+  (`referenced`) or one whose uses cannot be read completely, cross-references or Unified HMI tags
+  (`references_unknown`), unless `on_referenced` is `ignore`. A deleted tag that is still used makes the using blocks fail to compile ("Tag ... not defined"); to give a
+  used tag a new name use `tia_rename_plc_tag` (dry run first) instead. `dry_run` reports the tag and its uses and
+  changes nothing.
 
 ### `tia_move_plc_tag`
 - **Parameters:** `table_name`, `tag_name`, `target_table_name` (required); `target_group_path`, `on_referenced`
   (`ignore` default, `fail`), `dry_run`, `group_path`, `plc_name`.
 - Openness has no move: inside one transaction the tag is deleted and created again in the target table with the same
-  name, data type, address, comments in every language and access flags. Blocks that use it find it again by name;
-  in a TIA Portal V21 test the using SCL block stayed consistent and the compile had nothing to do. The references
-  are listed; `on_referenced: "fail"` refuses to move a used tag. `dry_run` runs the move and rolls it back.
+  name, data type, address, comments in every language and access flags. Other tag data, for example ProDiag
+  supervisions, is not carried over, and a safety (F) tag is refused. Blocks that use it find it again by name;
+  in a TIA Portal V21 test the using SCL block stayed consistent and the compile had nothing to do. The uses
+  (cross-references and Unified HMI tags) are listed; `on_referenced: "fail"` refuses to move a used tag. Whether
+  Unified HMI tags still resolve the recreated tag was not tested; run `hmi_compile` after moving a tag that HMI
+  tags use. `dry_run` runs the move and rolls it back.
 
 ### `tia_apply_plc_tag_batch`
 - **Parameters:** `operations` (required, 1-500 objects), `dry_run`, `plc_name`.
 - Each operation has `action` (`create`, `update`, `delete`, `move`), `table_name`, `tag_name` and the fields of the
   single-tag tool for that action (`group_path`, `new_name`, `data_type`, `logical_address`, `comment`, `external_*`,
   `target_table_name`, `target_group_path`, `on_referenced`). All operations are checked first, then applied in order
-  in one transaction, so a later operation sees the earlier ones (e.g. rename `A` to `B`, then create a new `A`).
-  When one fails, its index and reason are reported, the rest are `not_run`, and the whole batch is rolled back.
-  `dry_run` runs the whole batch in TIA Portal and rolls it back.
+  in one transaction, so a later operation sees the earlier ones (e.g. rename `A` to `B`, then create a new `A`, or
+  delete `A` and create `A` in another table). An unknown field in an operation is an error that names it.
+  When one fails, its index and reason are reported, the earlier ones are `rolled_back`, the rest are `not_run`, and
+  the whole batch is rolled back. `dry_run` runs the whole batch in TIA Portal, deletes included, and rolls it back.
 - **Sample:**
   ```json
   {
