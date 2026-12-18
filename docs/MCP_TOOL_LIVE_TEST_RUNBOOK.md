@@ -339,6 +339,8 @@ Run on TIA Portal V21 Update 2 (2026-12-18): B, C and D pass as written below. A
 
 Run on a project copy with an S7-1200 and a Unified HMI with an integrated connection to it. Read each result's `Status`, `Operations[]` and `Warnings`.
 
+Run on TIA Portal V21 Update 2 (2026-12-18): everything below passed except the safety tag check (no F-CPU in the test project). The run found that TIA's cross-references already list Unified HMI tags (they were counted twice) and that a rolled-back delete or move clears the HMI tag's PLC tag; both are fixed, and a dry-run move now ends with a warning that the HMI tag was set again.
+
 - Create: a tag whose name differs only in case from a program block, a PLC data type and a technology object fails with `collision` that names the kind. `%M11.0` next to an Int at `%MW10` warns about the overlap. `%MW010` is stored and read back as `%MW10`; a `TOD` tag reads back without a verification failure.
 - Rename through `tia_update_plc_tag` with `new_name` on a tag that a Unified HMI tag uses: `HmiReferences` lists it with `Updated: true` after the commit; on a tag that a second PLC's HMI tag uses with the same name, that one is `other_plc` and not counted. Compare with `tia_rename_plc_tag` on the same project.
 - Delete with the default `on_referenced` of a tag used only by a Unified HMI tag: refused as `referenced`, the reference has type `Unified HMI tag`.

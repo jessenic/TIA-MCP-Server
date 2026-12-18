@@ -2541,6 +2541,10 @@ Create, change, delete and move PLC tags in tag tables. Common rules:
   stores them (`TOD` is `Time_Of_Day`).
 * `dry_run` (every tool) runs the operations in TIA Portal and rolls the transaction back; the operations are then
   `checked`. A dry-run `tia_delete_plc_tag` only reports the tag and its uses.
+* TIA Portal V21 clears the PLC tag of a Unified HMI tag when it rolls back the delete of the PLC tag it names (seen
+  live after a dry-run move and after a failed batch with a delete). The tools record the PLC tag text of every HMI
+  tag that names a tag they delete, move or rename, compare it after the rollback (or after a committed move) and set
+  it again when TIA dropped it; a warning names each HMI tag that was set again.
 * `dry_run` and the `external_*` flags must be JSON booleans and the names JSON strings; anything else is an error,
   never a silently ignored value.
 * Result: `Success`, `Status` (`applied`, `applied_with_stale_references`, `dry_run`, `invalid_input`, `not_found`,
@@ -2570,8 +2574,10 @@ Create, change, delete and move PLC tags in tag tables. Common rules:
 - **Parameters:** `table_name`, `tag_name` (required); `on_referenced` (`fail` default, `ignore`), `dry_run` (default
   `false`), `group_path`, `plc_name`.
 - Lists the tag's uses (`References`): the "used by" cross-references from TIA's `CrossReferenceService` (object path,
-  type, location such as `@FB_Alarms ▶ Ln: 17 Cl: 22`, access) and the Unified HMI tags whose PLC tag names it
-  (type `Unified HMI tag`; HMI tags on a connection to another PLC are only mentioned in a warning). Refuses a used tag
+  type, location such as `@FB_Alarms ▶ Ln: 17 Cl: 22`, access) and the Unified HMI tags whose PLC tag names it.
+  TIA's cross-references already list HMI tags on an integrated connection (type `HMI_Tag`, location
+  `@HMI_Motor ▶ Property.PLC tag`); the HMI scan adds the ones they miss (type `Unified HMI tag`). HMI tags on a
+  connection to another PLC are only mentioned in a warning. Refuses a used tag
   (`referenced`) or one whose uses cannot be read completely, cross-references or Unified HMI tags
   (`references_unknown`), unless `on_referenced` is `ignore`. A deleted tag that is still used makes the using blocks fail to compile ("Tag ... not defined"); to give a
   used tag a new name use `tia_rename_plc_tag` (dry run first) instead. `dry_run` reports the tag and its uses and
@@ -2584,9 +2590,9 @@ Create, change, delete and move PLC tags in tag tables. Common rules:
   name, data type, address, comments in every language and access flags. Other tag data, for example ProDiag
   supervisions, is not carried over, and a safety (F) tag is refused. Blocks that use it find it again by name;
   in a TIA Portal V21 test the using SCL block stayed consistent and the compile had nothing to do. The uses
-  (cross-references and Unified HMI tags) are listed; `on_referenced: "fail"` refuses to move a used tag. Whether
-  Unified HMI tags still resolve the recreated tag was not tested; run `hmi_compile` after moving a tag that HMI
-  tags use. `dry_run` runs the move and rolls it back.
+  (cross-references and Unified HMI tags) are listed; `on_referenced: "fail"` refuses to move a used tag. In a
+  TIA Portal V21 Update 2 test the Unified HMI tags kept their PLC tag after a committed move; run `hmi_compile`
+  to confirm on your project. `dry_run` runs the move and rolls it back (see the HMI note above).
 
 ### `tia_apply_plc_tag_batch`
 - **Parameters:** `operations` (required, 1-500 objects), `dry_run`, `plc_name`.

@@ -47,6 +47,41 @@ namespace TiaOpennessMcp.Tia
 
             /// <summary>HMI tags whose PlcTag should follow a rename in this call, for the read-back after the commit.</summary>
             public List<RenamedHmiTag> RenamedHmiTags { get; } = new List<RenamedHmiTag>();
+
+            /// <summary>
+            /// Unified HMI tags that name a PLC tag this call deletes, moves or renames, with their PlcTag before the call.
+            /// TIA Portal V21 clears such a link when it rolls back a delete, so it is checked and set again afterwards.
+            /// </summary>
+            public List<HmiBinding> HmiBindings { get; } = new List<HmiBinding>();
+
+            public void RecordHmiBinding(HmiPlcTagEntry entry, string action)
+            {
+                HmiBinding? existing = HmiBindings.FirstOrDefault(binding => ReferenceEquals(binding.Entry.Tag, entry.Tag));
+                if (existing == null)
+                    HmiBindings.Add(new HmiBinding(entry, entry.PlcTag, action));
+                else
+                {
+                    existing.LastAction = action;
+                    existing.TextBeforeLastAction = entry.PlcTag;
+                }
+            }
+        }
+
+        private sealed class HmiBinding
+        {
+            public HmiBinding(HmiPlcTagEntry entry, string original, string action)
+            {
+                Entry = entry;
+                Original = original;
+                LastAction = action;
+                TextBeforeLastAction = original;
+            }
+
+            public HmiPlcTagEntry Entry { get; }
+            /// <summary>The PlcTag text before the call.</summary>
+            public string Original { get; }
+            public string LastAction { get; set; }
+            public string TextBeforeLastAction { get; set; }
         }
 
         private sealed class RenamedHmiTag
@@ -168,6 +203,7 @@ namespace TiaOpennessMcp.Tia
 
             result.Committed = !failed && !dryRun;
             VerifyAfterTransaction(plc, initialState, result);
+            RestoreHmiBindings(context, result);
             if (result.Committed)
                 ReadBackRenamedHmiTags(context);
             bool rollbackUnverified = !result.Committed && result.Warnings.Any(w =>
@@ -310,6 +346,8 @@ namespace TiaOpennessMcp.Tia
                         if (ReadTagSafety(target))
                             outcome.Warnings.Add("This is a safety (F) tag. TIA Portal may refuse the rename or require the safety program password; the safety program must be compiled again.");
                         hmiUsers = context.Hmi.Where(entry => PlcTagRenameLogic.ReferencesPlcTag(entry.PlcTag, oldName)).ToList();
+                        foreach (HmiPlcTagEntry entry in hmiUsers)
+                            context.RecordHmiBinding(entry, "update");
                         target.Name = op.NewName;
                         context.Names.RenameTag(oldName, op.NewName!);
                         RecordRenamedHmiTags(context, outcome, hmiUsers, oldName, op.NewName!);
@@ -391,6 +429,41 @@ namespace TiaOpennessMcp.Tia
                         outcome.Warnings.Add("The tag is used (see references). Program blocks find it again by name; run tia_compile to confirm. " +
                                              "Unified HMI tags were not checked after the move; run hmi_compile to confirm they still resolve the PLC tag.");
                     return;
+                }
+            }
+        }
+
+        // TIA Portal V21 clears the PlcTag of a Unified HMI tag when it rolls back the delete of the PLC tag it names (seen
+        // live after a dry-run move). After the transaction every recorded link is compared with what it should be and
+        // set again when TIA dropped it: after a rollback the text before the call, after a committed move the same name.
+        // A committed delete or rename is left alone (the rename read-back reports those).
+        private static void RestoreHmiBindings(PlcTagCallContext context, PlcTagToolResult result)
+        {
+            foreach (HmiBinding binding in context.HmiBindings)
+            {
+                string? expected = !result.Committed ? binding.Original
+                    : binding.LastAction == "move" ? binding.TextBeforeLastAction
+                    : null;
+                if (expected == null) continue;
+                string tagName = SafeHmiTagName(binding.Entry.Tag);
+                try
+                {
+                    string current = binding.Entry.Tag.PlcTag ?? "";
+                    if (string.Equals(current, expected, StringComparison.Ordinal)) continue;
+                    binding.Entry.Tag.PlcTag = expected;
+                    string after = binding.Entry.Tag.PlcTag ?? "";
+                    binding.Entry.PlcTag = after;
+                    if (string.Equals(after, expected, StringComparison.Ordinal))
+                        result.Warnings.Add($"HMI tag '{tagName}' in target '{binding.Entry.HmiTarget}' lost its PLC tag '{expected}' when TIA Portal " +
+                                            (result.Committed ? "moved the PLC tag" : "rolled the transaction back") + $" (it read '{current}'); it was set again.");
+                    else
+                        result.Warnings.Add($"Verification after {(result.Committed ? "commit" : "rollback")}: HMI tag '{tagName}' in target '{binding.Entry.HmiTarget}' " +
+                                            $"should name PLC tag '{expected}' but reads '{after}'; set it with hmi_create_tag.");
+                }
+                catch (Exception ex) when (ex is EngineeringException || ex is COMException)
+                {
+                    result.Warnings.Add($"Verification after {(result.Committed ? "commit" : "rollback")}: HMI tag '{tagName}' in target '{binding.Entry.HmiTarget}' " +
+                                        $"could not be checked or set to PLC tag '{expected}': {ex.Message}");
                 }
             }
         }
@@ -556,12 +629,21 @@ namespace TiaOpennessMcp.Tia
             if (readError != null)
                 outcome.Warnings.Add($"The cross-references of '{name}' could not be read: {readError}");
 
-            // Unified HMI tags that name the tag: the PLC cross-references may not list them.
-            var hmiUsers = context.Hmi.Where(entry => PlcTagRenameLogic.ReferencesPlcTag(entry.PlcTag, name))
-                .Select(entry => DescribeHmiPlcTagReference(entry, name, name, context.PlcIdentifiers))
-                .ToList();
+            // Unified HMI tags that name the tag. TIA's cross-references list those on an integrated connection to this PLC
+            // (checked live on V21); the scan adds the ones they miss and is skipped for the ones they list.
+            var hmiEntries = context.Hmi.Where(entry => PlcTagRenameLogic.ReferencesPlcTag(entry.PlcTag, name)).ToList();
+            var hmiUsers = hmiEntries.Select(entry => DescribeHmiPlcTagReference(entry, name, name, context.PlcIdentifiers)).ToList();
+            for (int i = 0; i < hmiEntries.Count; i++)
+            {
+                if (hmiUsers[i].PlcMatch != PlcTagRenameLogic.OtherPlc)
+                    context.RecordHmiBinding(hmiEntries[i], verb);
+            }
             foreach (PlcTagHmiReference reference in hmiUsers.Where(reference => reference.PlcMatch != PlcTagRenameLogic.OtherPlc))
             {
+                // TIA's cross-references list HMI tags on an integrated connection themselves ("@HMI_Tag ▶ Property.PLC tag").
+                if (outcome.References.Any(existing => existing.ObjectType.StartsWith("HMI", StringComparison.OrdinalIgnoreCase) &&
+                                                       existing.Location.StartsWith("@" + reference.HmiTag + " ", StringComparison.Ordinal)))
+                    continue;
                 outcome.References.Add(new PlcTagReference
                 {
                     Object = $"{reference.HmiDevice}/{reference.HmiTarget}/{(reference.TableGroup == null ? "" : reference.TableGroup + "/")}{reference.TableName}/{reference.HmiTag}",
