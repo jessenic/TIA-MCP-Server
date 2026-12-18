@@ -1,5 +1,5 @@
 # Siemens TIA Portal V21 Openness MCP Server
-## Complete Tools Reference Dictionary (159 Tools)
+## Complete Tools Reference Dictionary (160 Tools)
 
 **Protocol Specification:** Model Context Protocol (MCP) JSON-RPC 2.0  
 **Transport Binding:** HTTP (`POST /mcp`), SSE (`GET /sse`), stdio  
@@ -19,7 +19,7 @@
 | **5** | [Siemens TestSuite Automation](#category-5-siemens-testsuite-automation-2-tools) | 2 | `tia_testsuite_list_tests`, `tia_testsuite_load_test` |
 | **6** | [S7-PLCSIM Advanced Live Simulation & Testing](#category-6-s7-plcsim-advanced-live-simulation--testing-12-tools) | 12 | `plcsim_list_instances`, `plcsim_connect`, `plcsim_disconnect`, `plcsim_get_status`, `plcsim_set_operating_state`, `plcsim_set_scale_factor`, `plcsim_read_tag`, `plcsim_write_tag`, `plcsim_read_tags`, `plcsim_write_tags`, `plcsim_run_sequence`, `plcsim_run_mixing_sequence` |
 | **7** | [Project, Library & Text Discovery](#category-7-project-library--text-discovery-6-tools) | 6 | `tia_list_global_libraries`, `tia_search_project_library_types`, `tia_list_project_faceplates`, `tia_get_library_type_instances`, `tia_list_project_text_categories`, `tia_download_project_texts` |
-| **8** | [PLC, Project & HMI Operations](#category-8-plc-project--hmi-operations-18-tools) | 18 | `tia_get_plc_tag_info`, `tia_read_user_constant`, `tia_get_tag_table_attributes`, `tia_create_plc_tag_table`, `tia_create_tagtable_group`, `tia_create_block_group`, `tia_create_user_constant`, `tia_update_user_constant`, `tia_create_project`, `hmi_create_screen_group`, `hmi_create_screen_under_group`, `hmi_create_tag_table`, `hmi_create_navigation_button`, `hmi_rename_screen`, `hmi_rename_screen_group`, `hmi_rename_tag_table`, `hmi_delete_tag`, `hmi_rename_tag` |
+| **8** | [PLC, Project & HMI Operations](#category-8-plc-project--hmi-operations-19-tools) | 19 | `tia_get_plc_tag_info`, `tia_rename_plc_tag`, `tia_read_user_constant`, `tia_get_tag_table_attributes`, `tia_create_plc_tag_table`, `tia_create_tagtable_group`, `tia_create_block_group`, `tia_create_user_constant`, `tia_update_user_constant`, `tia_create_project`, `hmi_create_screen_group`, `hmi_create_screen_under_group`, `hmi_create_tag_table`, `hmi_create_navigation_button`, `hmi_rename_screen`, `hmi_rename_screen_group`, `hmi_rename_tag_table`, `hmi_delete_tag`, `hmi_rename_tag` |
 | **9** | [Siemens Online Documentation](#category-9-siemens-online-documentation-4-tools) | 4 | `docs_search`, `docs_read_page`, `docs_get_toc`, `docs_list_publications` |
 | **10** | [Online PLC Values](#category-10-online-plc-values-6-tools) | 6 | `plc_online_connect`, `plc_online_get_status`, `plc_online_disconnect`, `plc_online_list_datablocks`, `plc_online_browse`, `plc_online_read_tags` |
 | **11** | [Hardware Configuration, Networks & Project Backup](#category-11-hardware-configuration-networks--project-backup-19-tools) | 19 | `tia_find_module_types`, `tia_create_device`, `tia_list_plug_locations`, `tia_plug_module`, `tia_delete_hardware`, `tia_rename_hardware`, `tia_get_io_addresses`, `tia_list_network`, `tia_create_subnet`, `tia_connect_to_subnet`, `tia_create_io_system`, `tia_connect_to_io_system`, `tia_set_network_node`, `tia_export_aml`, `tia_import_aml`, `tia_export_project_files`, `tia_archive_project`, `tia_retrieve_project`, `tia_export_cross_references` |
@@ -350,9 +350,10 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | `plc_name` | string | No | null | Target PLC name. |
   | `folder` | string | No | null | Subfolder inside Program Blocks. |
 - Give exactly one of `sd_code`, `xml_content` or `file_path`. XML passed as `sd_code`, or SD text passed as `xml_content`, is rejected with a hint.
-- **SIMATIC SD import:** covers LAD, FBD and SCL blocks and DBs. The block name comes from the text, not the file name; the number comes from the `S7_BlockNumber` pragma or is the next free number. A `TYPE` declaration is refused (use `tia_import_plc_type`); import a changed PLC data type before the blocks that use it. Inline text is written to a temporary folder as UTF-8 with BOM. TIA Portal's import messages are added to the result, and a partial import says so. The result lists each imported block with number and language.
-- **OBs from SIMATIC SD:** TIA Portal creates an OB imported from SIMATIC SD as a program cycle OB with a free number. The result reads back each OB's number and `SecondaryType` and adds a warning. To keep a cyclic interrupt, startup or other OB type, import SimaticML (`tia_get_block_code` with `format: "xml"`).
+- **SIMATIC SD import:** covers LAD, FBD and SCL blocks and DBs. The block name comes from the text, not the file name; the number comes from the `S7_BlockNumber` pragma or is the next free number. A `TYPE` declaration is refused (use `tia_import_plc_type`); import a changed PLC data type before the blocks that use it. The text is written to a temporary folder as UTF-8 with BOM and CRLF line breaks: inline `sd_code` and `sd_resources`, and a `file_path` `.s7dcl` with its `.s7res` (read by their BOM, or as UTF-8 without one; a file that is not valid UTF-8 is rejected). TIA Portal writes SIMATIC SD with CRLF; with LF line breaks it kept the export indentation of `NETWORK` code lines, so the indentation grew on every round trip (issue #24). LF input is now fine. TIA Portal's import messages are added to the result, and a partial import says so. The result lists each imported block with number and language.
+- **OBs from SIMATIC SD:** TIA Portal creates an OB imported from SIMATIC SD as a program cycle OB with a free number. The result reads back each OB's number and `SecondaryType` and adds a warning. Issue #24: the result said OB1 while the OB later had another number, because `Main` was OB1. If another OB of the PLC still has the reported number, the result lists the number as `assigned at the next compile` and warns, for example `OB 'Cyclic_Main': TIA Portal reports OB1 after the import, which is also the number of OB 'Main'. ...`. Checked live on TIA Portal V21 Update 2: the OB keeps number 1 until the PLC is compiled, and then gets a free number (OB123 with `Main` as OB1); run `tia_compile` and read the number with `tia_list_blocks`. To keep a cyclic interrupt, startup or other OB type, import SimaticML (`tia_get_block_code` with `format: "xml"`).
 - **OB cycle settings (SimaticML):** The unit of `CyclicTime` and `PhaseOffset` in SimaticML depends on the target CPU: microseconds on S7-1500 and S7-1200 G2 (100 ms = `<CyclicTime>100000</CyclicTime>`) and milliseconds on the classic S7-1200 (100 ms = `<CyclicTime>100</CyclicTime>`). The CPU family comes from the order number of the target CPU. OBs have no `PhaseShift` attribute (use `PhaseOffset`), and `CyclicApplicationCycleTime` is read-only. The XML is imported unchanged. For imported cyclic interrupt OBs, the stored `CyclicTime` and `PhaseOffset` are read back on extra lines, and suspicious settings are listed under `Warnings:` (for example on S7-1500 and S7-1200 G2 `CyclicTime` below 1000 us or not a whole number of milliseconds, on the classic S7-1200 `CyclicTime` outside 1..60000 ms, a `PhaseShift` element, or `PhaseOffset` not smaller than `CyclicTime`). If the import fails, the same hints are added to the error.
+- **Cycle settings compared with the XML (issue #24):** after a SimaticML import, the stored `CyclicTime` and `PhaseOffset` of each cyclic interrupt OB are compared with the values in the XML, in the CPU's unit. A difference is added under `Warnings:` and never fails the import, for example `OB 'Cyclic interrupt' (OB30): the XML sets CyclicTime 100 ms, but TIA Portal stored 0 ms. ...`. The warning gives the `tia_set_block_attribute` call that sets the value in place. Checked live on TIA Portal V21 Update 2: on the classic S7-1200, TIA Portal stores `CyclicTime` 0 for a new cyclic interrupt OB imported from SimaticML, even when the XML is TIA Portal's own export; the element order does not matter. On the S7-1500 the value is kept. An attribute that the XML does not set, or whose stored value cannot be read, is not compared.
 - **Example:**
   ```json
   { "sd_code": "{\n    S7_EditorMode := \"SCL\";\n    S7_Optimized := \"TRUE\"\n}\nFUNCTION_BLOCK \"FB_Pump\"\n...\nEND_FUNCTION_BLOCK\n" }
@@ -376,7 +377,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
 - **SIMATIC SD:** this tool takes SCL source text, not SIMATIC SD. Import `.s7dcl` text from `tia_get_block_code` with `tia_import_block` (`sd_code`).
 - **Order of checks:** the destination folder is resolved before anything changes. With `backup: true`, an inconsistent existing block is compiled once on its own first. If it stays inconsistent, the compile fails, or the block is know-how protected, the import fails without replacing the block; the error says whether that compile ran. Retry with `backup: false` only when losing the old block on a failed import is acceptable.
 - **Name space:** the import is refused, and nothing changes, if the block name equals the name of a technology object (case-insensitive).
-- **Encoding:** the temporary `.scl` file is written as UTF-8 with BOM, so non-ASCII text in titles and comments is kept.
+- **Encoding:** the temporary `.scl` file is written as UTF-8 with BOM and CRLF line breaks (LF and lone CR are converted), so non-ASCII text in titles and comments is kept.
 - **New result fields:** `SourceFile`, `BackupTaken`, `ExistingWasConsistent` (read whenever a block is replaced; null only if unreadable), `PreImportBlockCompilation`, `PreviousBlockNumber` and `BlockNumber`. A warning appears when the block number changes, because a replace deletes the block and regenerates it; the old number is not restored. The `Compilation` object keeps `State`, `ErrorCount`, `WarningCount` and `Messages` (no `UpToDate`).
 - **Not verified against a live TIA Portal:** the pre-import compile of an inconsistent block, the block-number change, and non-ASCII text in imported blocks.
 
@@ -435,6 +436,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | `overwrite` | boolean | No | `true` | Overwrite if type exists. With SIMATIC SD and `false`, an existing type is not replaced and the call fails with an error saying nothing was imported. |
   | `plc_name` | string | No | null | Target PLC name. |
 - Give exactly one of `sd_code`, `xml_content` or `file_path`. TIA Portal's import messages and a partial import are reported in the result.
+- SIMATIC SD text (inline or from `file_path`, with its `.s7res`) is imported as UTF-8 with BOM and CRLF line breaks, so LF input is fine (issue #24).
 
 ---
 
@@ -490,7 +492,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | `plc_name` | string | No | null | Exact PLC software name; required when the project has several PLCs. |
   | `group_path` | string | No | null | Exact block folder. Omit to search all folders; `""` means the root folder only. |
   | `on_conflict` | string | No | `"fail"` | Only `"fail"` is supported. |
-- **Collision check:** the rename fails with status `collision`, and nothing changes, if any program block, PLC data type, system block or system data type in the PLC already has the new name (case-insensitive). Objects inside S7-1500 software units are not searched.
+- **Collision check:** the rename fails with status `collision`, and nothing changes, if any program block, PLC data type, technology object, system block or system data type in the PLC already has the new name (case-insensitive). Objects inside S7-1500 software units are not searched.
 - **Not found:** when `group_path` is given and the name is not in that folder, the message names the folders where it exists. If the name belongs to a UDT, the message points to `tia_rename_plc_type`.
 - **Result:** `{ Success, Operation, Status, PlcName, ObjectName, TargetPath, DataType, Value, Partial, Message, Warnings }`. `DataType` and `Value` are always `null` for a rename. If TIA rejects the name and the read-back shows the old name unchanged, `Status` is `api_failure` with `Partial: false`.
 - **Not verified against a live TIA Portal:** whether callers and instance DBs follow the rename, and the behaviour for know-how protected or library-linked blocks.
@@ -1326,6 +1328,20 @@ name, the property and the inner Openness message (for example
 and `plcTag`. A tag that has a connection but no PLC tag is skipped with a `warnings`
 entry instead of failing the import; references to an existing tag of that name still resolve.
 
+**Number ranges (issue #24).** Numeric property values are checked against the target type
+while the import is planned, also in a dry run, so an out-of-range value stops the import
+before anything changes in TIA. Before, `HmiTextBox` `Width` `-50` passed the plan and
+failed during the apply with a `FormatException` in the Windows language that did not name
+the property. The message is now always English and names the screen or item, the property,
+the value, the type and the allowed range:
+`Item 'Screen_1/Text_1' (HmiTextBox): Value -50 is out of range for 'Width' (UInt32): expected an integer from 0 to 4294967295.`
+A whole number written with a decimal point or an exponent (`400.0`, `4e2`) is not accepted for an integer
+property; the message asks for a plain JSON integer, for example `400`.
+A fraction for an integer property gives `... is not an integer ...`, and a value of the wrong
+JSON kind gives `... has the wrong JSON type ...`. A screen without positive `Width` and
+`Height` is rejected with the values it got. Negative values are still fine for signed
+properties such as `Left`. `hmi_patch_json` and `hmi_update_screen_item` use the same check.
+
 **Missing keys (since v2.14.0).** An item without a `text`, `dynamizations` or `events`
 key, or with the key set to `null`, keeps that part of an existing item unchanged. `[]`
 removes all dynamizations or events of the item. `text: {}` sets nothing in a non-compact
@@ -1991,7 +2007,7 @@ and [HMI discovery](./plans/MCP_TOOL_TEST_PLAN_HMI.md). They specify offline con
 checks and later live disposable-project verification; no live verification is
 claimed here.
 
-## Category 8: PLC, Project & HMI Operations (18 Tools)
+## Category 8: PLC, Project & HMI Operations (19 Tools)
 
 All mutation tools reject conflicts rather than overwriting existing objects.
 PLC selection is exact and must be unambiguous; an omitted PLC name is accepted
@@ -2040,6 +2056,39 @@ metadata not returned. They do not modify the project.
 These return a structured result with `Success`, `Status`, exact target path,
 `Partial`, message, and warnings. Creation/update success is confirmed by
 in-memory read-back; saving and reopening remains a separate verification step.
+
+### PLC tag rename
+
+#### `tia_rename_plc_tag`
+- **Description:** Renames one PLC tag (a tag in a PLC tag table) in place with TIA's own rename (`PlcTag.Name`). The tag is never deleted and recreated. The new name, the data type and the address are verified by read-back. TIA Portal updates the uses in program blocks itself; run `tia_compile` afterwards. Run with `dry_run: true` first.
+- **Parameters:**
+  | Parameter | Type | Required | Default | Description |
+  | :--- | :---: | :---: | :---: | :--- |
+  | `tag_name` | string | **Yes** | — | Exact current tag name (case-sensitive). |
+  | `new_name` | string | **Yes** | — | New name; no leading or trailing whitespace, control characters, path separators or double quotes. |
+  | `plc_name` | string | No | null | Exact PLC software name; required when the project has several PLCs. |
+  | `table_name` | string | No | null | Exact name of the tag table that holds the tag. Omit to search every tag table. |
+  | `group_path` | string | No | null | Exact tag-table group path, e.g. `"Motors/Line1"`. Omit to search all groups; `""` means only the tag tables directly under `PLC tags`. |
+  | `on_conflict` | string | No | `"fail"` | Only `"fail"` is supported; existing names are never overwritten. |
+  | `dry_run` | boolean | No | `false` | Only check the rename and list the HMI references; change nothing. |
+- **Example:**
+  ```json
+  { "tag_name": "Motor1_Run", "new_name": "Motor1_Running", "table_name": "Motors", "dry_run": true }
+  ```
+- **Collision check:** the rename fails with status `collision`, and nothing changes, if the new name is already used in the CPU by another PLC tag in any tag table, a user or system constant, a program block, a technology object, a PLC data type, or a system block or system data type (case-insensitive). A rename that only changes the case of the tag's own name is allowed. If the constants of a tag table cannot be read, a warning says so; TIA then rejects a clashing name itself.
+- **Not found:** the message says where the tag was searched. When `table_name` or `group_path` is given and the tag is in another table, the message names that table. If the name belongs to a constant, a program block or a PLC data type, the message says so and points to `tia_rename_block` or `tia_rename_plc_type`. Two tags with the same name in different tables give status `ambiguous`; pass `table_name` and `group_path`.
+- **Safety tags:** for an F tag (`IsSafety: true`) a warning says that TIA Portal may refuse the rename or ask for the safety program password, and that the safety program must be compiled again.
+- **HMI references:** a best-effort scan reads every Unified HMI target in the project and lists each HMI tag whose PLC tag is the renamed tag in `HmiReferences`. A reference matches when it is the name, the quoted name, or either followed by a member or element (`Motor1_Run`, `"Motor1_Run"`, `Motor1_Run.%X0`, `"Motor1_Run".x`, `Motor1_Run[2]`). `"DB".Motor1_Run` and `Motor1_Run2` do not match; the comparison is case-sensitive. Each entry has `HmiTarget`, `HmiDevice`, `TableName`, `TableGroup`, `HmiTag`, `Connection`, `ConnectionPartner`, `PlcMatch`, `PlcTagBefore`, `ExpectedAfter`, `PlcTagAfter` and `Updated`.
+  - `PlcMatch` is `this_plc` when the connection partner or station names this PLC's device, device item or software, `other_plc` when it names something else, and `unknown` when the connection has no readable partner. A warning lists `other_plc` and `unknown` references.
+  - After the rename each HMI tag is read again. `Updated` is `true` when its PLC tag reads `ExpectedAfter`, `false` when it does not, and `null` in a dry run or when the read failed.
+  - The tool never rewrites HMI tags. If some still read the old name, the status is `renamed_with_stale_references` and `StaleHmiReferenceCount` gives their number (`other_plc` references are not counted). Set their PLC tag with `hmi_create_tag` or `hmi_import_json`.
+- **Not scanned** (listed in `NotScanned`): tags inside S7-1500 software units, HMI script code that names the PLC tag in a string, faceplate interfaces and library types, PLC alarm, ProDiag and other texts that name the tag, classic (non-Unified) HMI devices, other projects and libraries, and program text, SIMATIC SD or XML exports made before the rename.
+- **Not updated:** program text and SIMATIC SD or XML exports made before the rename, HMI JSON exports, HMI scripts that name the tag in a string, and symbolic paths used with S7-PLCSIM Advanced or the online tools. Export again after the rename.
+- **Read-back:** after the rename, the tag table must hold exactly one tag with the new name and none with the old name, and the data type and logical address must be unchanged. Otherwise the status is `verification_failed` with `Partial: true`. If TIA rejects the name and the read-back shows the old name unchanged, the status is `api_failure` with `Partial: false`.
+- **Result:** `{ Success, Operation, Status, PlcName, OldName, Name, TableName, GroupPath, TargetPath, DataType, LogicalAddress, IsSafety, DryRun, Partial, Message, Warnings, HmiReferences, StaleHmiReferenceCount, NotScanned }`. `Operation` is `rename_plc_tag`. `OldName` holds the current name and `Name` the requested new name in every outcome. `TargetPath` is `group/table/tag` (`table/tag` for a table directly under `PLC tags`).
+- **Status values:** `renamed`, `renamed_with_stale_references`, `dry_run`, `collision`, `not_found`, `ambiguous`, `invalid_input`, `api_failure`, `verification_failed`. `invalid_input` covers a bad name, a new name equal to the current one, and an `on_conflict` other than `"fail"`.
+- **Checked live (TIA Portal V21 Update 2, S7-1200, S7-1500 and an MTP700 Unified Basic):** dry run, rename and read-back; a rename that only changes case; clashes with a block (other case), a user constant, a technology object and another tag; the not-found hints. SCL uses follow the rename; a block that was not compiled since its import shows the new name after `tia_compile`. A Unified HMI tag on a connection to this PLC followed the rename (`Updated: true`); an HMI tag with the same PLC tag name on a connection to another PLC was reported as `other_plc` and left unchanged.
+- **Not verified against a live TIA Portal:** LAD and FBD uses, the message when TIA rejects a name, the rename of a safety tag, and the scan time on a large project.
 
 ### Project creation
 
@@ -2094,7 +2143,7 @@ affected name/path plus relevant screen dimensions, item count, or tag count.
 - **Not verified against a live TIA Portal:** `HmiTag.Delete()` with commit, what happens to the tag's logging tags, the string format of alarm trigger addresses, and the scan time on a large project.
 
 #### `hmi_rename_tag`
-- **Description:** Renames one Unified HMI tag in place with TIA's own rename. The tag is never deleted and recreated; tags in grouped tag tables are included. The PLC tag is not renamed.
+- **Description:** Renames one Unified HMI tag in place with TIA's own rename. The tag is never deleted and recreated; tags in grouped tag tables are included. The PLC tag is not renamed; rename it with [`tia_rename_plc_tag`](#tia_rename_plc_tag), and the result warning says so.
 - **Parameters:**
   | Parameter | Type | Required | Default | Description |
   | :--- | :---: | :---: | :---: | :--- |

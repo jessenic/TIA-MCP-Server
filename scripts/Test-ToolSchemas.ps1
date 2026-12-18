@@ -167,6 +167,7 @@ try {
         tia_delete_plc_type = @('type_name')
         tia_rename_plc_type = @('type_name', 'new_name')
         tia_rename_block = @('block_name', 'new_name')
+        tia_rename_plc_tag = @('tag_name', 'new_name')
     }
     foreach ($toolName in $requiredAdditionalContracts.Keys) {
         $schemaPath = Join-Path $outputDirectory "$toolName.json"
@@ -317,12 +318,16 @@ try {
         $deleteBlockSchema.description -notlike '*tia_delete_plc_type*') {
         throw 'Checked-in tia_delete_block description differs from the exported tool schema or does not point to tia_delete_plc_type.'
     }
-    foreach ($toolName in @('tia_rename_plc_type', 'tia_rename_block')) {
+    foreach ($toolName in @('tia_rename_plc_type', 'tia_rename_block', 'tia_rename_plc_tag')) {
         $schema = Get-Content -LiteralPath (Join-Path $outputDirectory "$toolName.json") -Raw | ConvertFrom-Json
         if ((@($schema.parameters.properties.on_conflict.enum) -join ',') -ne 'fail' -or
             $schema.parameters.properties.on_conflict.default -ne 'fail') {
             throw "$toolName.on_conflict must expose only the safe fail behavior and default to it."
         }
+    }
+    $plcTagRenameSchema = Get-Content -LiteralPath (Join-Path $outputDirectory 'tia_rename_plc_tag.json') -Raw | ConvertFrom-Json
+    if ($plcTagRenameSchema.parameters.properties.dry_run.type -ne 'boolean' -or $plcTagRenameSchema.parameters.properties.dry_run.default -ne $false) {
+        throw 'tia_rename_plc_tag.dry_run must be a boolean that defaults to false.'
     }
     if ($sclImportSchema.parameters.properties.compile_after_import.default -ne $true) {
         throw 'tia_import_scl_block.compile_after_import must default to true.'

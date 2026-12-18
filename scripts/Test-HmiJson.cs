@@ -252,10 +252,119 @@ class HmiJsonTests
         var empty = (IList)Activator.CreateInstance(inventory.GetType());
         Check(!(bool)Invoke("SameLibraryInventory", inventory, empty), "missing library definition rejected");
         ItemPropertyPathTests();
+        InvalidPropertyValueTests();
         if (args.Length > 2)
             Live(int.Parse(args[2]), args[3], args.Length > 4 && bool.Parse(args[4]),
                 args.Length > 5 && bool.Parse(args[5]));
         Console.WriteLine("PASS: " + checks + " HMI JSON regression checks.");
+    }
+
+    static string RejectMessage(Action action, string message)
+    {
+        try { action(); }
+        catch (InvalidDataException error) { checks++; return error.Message; }
+        throw new Exception("FAIL: expected invalid input rejection: " + message);
+    }
+
+    // Issue #24 C: invalid numeric property values are reported in invariant English, naming the property,
+    // the JSON value and the target type, and are rejected during plan validation before anything changes in TIA.
+    static void InvalidPropertyValueTests()
+    {
+        System.Globalization.CultureInfo savedUi = System.Threading.Thread.CurrentThread.CurrentUICulture;
+        System.Globalization.CultureInfo savedCulture = System.Threading.Thread.CurrentThread.CurrentCulture;
+        string invariantMessage;
+        string finnishMessage;
+        try
+        {
+            System.Threading.Thread.CurrentThread.CurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
+            invariantMessage = RejectMessage(() => Invoke("ConvertJsonValue", typeof(uint), JsonValue("-50"), "Width"),
+                "negative UInt32 under the invariant culture");
+            System.Threading.Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo("fi-FI");
+            System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("fi-FI");
+            finnishMessage = RejectMessage(() => Invoke("ConvertJsonValue", typeof(uint), JsonValue("-50"), "Width"),
+                "negative UInt32 under fi-FI");
+        }
+        finally
+        {
+            System.Threading.Thread.CurrentThread.CurrentUICulture = savedUi;
+            System.Threading.Thread.CurrentThread.CurrentCulture = savedCulture;
+        }
+        Check(finnishMessage.Contains("'Width'") && finnishMessage.Contains("-50") && finnishMessage.Contains("UInt32") &&
+            finnishMessage.Contains("from 0 to 4294967295"),
+            "conversion error names property, value, target type and range: " + finnishMessage);
+        Check(finnishMessage == invariantMessage, "conversion error is English under fi-FI: " + finnishMessage);
+        Check(finnishMessage == "Value -50 is out of range for 'Width' (UInt32): expected an integer from 0 to 4294967295.",
+            "conversion error wording: " + finnishMessage);
+
+        // Plan validation rejects the value before apply (it used to check only the JSON kind).
+        string validation = RejectMessage(() => Invoke("ValidatePropertyValue", typeof(uint), JsonValue("-50"), "Width"),
+            "validation rejects a negative UInt32");
+        Check(validation.Contains("Width") && validation.Contains("UInt32"), "validation message names property and type");
+        var props = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        props["Width"] = JsonValue("-50");
+        string textBox = RejectMessage(() => Invoke("ValidateProperties", typeof(HmiTextBox), props),
+            "HmiTextBox Width -50 rejected by plan validation");
+        Check(textBox.Contains("'Width'") && textBox.Contains("-50") && textBox.Contains("UInt32"),
+            "HmiTextBox Width -50 message: " + textBox);
+        props["Width"] = JsonValue("50");
+        props["Left"] = JsonValue("-50");
+        Invoke("ValidateProperties", typeof(HmiTextBox), props);
+        Check(true, "HmiTextBox Width 50 and Left -50 pass plan validation");
+
+        string fraction = RejectMessage(() => Invoke("ValidatePropertyValue", typeof(int), JsonValue("1.5"), "Left"),
+            "fraction for Int32");
+        Check(fraction.Contains("not an integer") && fraction.Contains("Int32"), "fraction message: " + fraction);
+        Reject(() => Invoke("ValidatePropertyValue", typeof(ushort), JsonValue("70000"), "X"), "70000 for UInt16");
+        Reject(() => Invoke("ValidatePropertyValue", typeof(byte), JsonValue("300"), "X"), "300 for Byte");
+        Reject(() => Invoke("ValidatePropertyValue", typeof(float), JsonValue("1e39"), "X"), "1e39 for Single");
+        string kind = RejectMessage(() => Invoke("ConvertJsonValue", typeof(uint), JsonValue("\"big\""), "Width"),
+            "string for UInt32");
+        Check(kind.Contains("wrong JSON type") && kind.Contains("Width") && kind.Contains("UInt32"), "wrong kind message: " + kind);
+        Check(Equals(Invoke("ConvertJsonValue", typeof(uint), JsonValue("50"), "Width"), 50u), "50 converts to UInt32");
+        Check(Equals(Invoke("ConvertJsonValue", typeof(int), JsonValue("-50"), "Left"), -50), "-50 converts to Int32");
+
+        // Screen Width/Height precheck uses UInt32 without throwing a localized FormatException.
+        object screen = Document("HmiJsonScreen");
+        Set(screen, "Name", "Screen_1");
+        var screenProps = (Dictionary<string, JsonElement>)Get(screen, "Props");
+        screenProps["Width"] = JsonValue("-50");
+        screenProps["Height"] = JsonValue("600");
+        string screenMessage = RejectMessage(() => Invoke("ValidateScreenSize", screen), "negative screen Width");
+        Check(screenMessage.Contains("Screen_1") && screenMessage.Contains("nonzero Width and Height") &&
+            screenMessage.Contains("-50"), "screen size message: " + screenMessage);
+        screenProps["Width"] = JsonValue("0");
+        Reject(() => Invoke("ValidateScreenSize", screen), "zero screen Width");
+        screenProps["Width"] = JsonValue("800");
+        Invoke("ValidateScreenSize", screen);
+        Check(true, "screen 800 x 600 passes the size check");
+
+        // Plan validation errors carry the item they belong to.
+        props["Width"] = JsonValue("-50");
+        string context = RejectMessage(() => Invoke("WithValidationContext", "Item 'Screen_1/Text_1' (HmiTextBox)",
+            (Action)(() => Invoke("ValidateProperties", typeof(HmiTextBox), props))), "item context");
+        Check(context.StartsWith("Item 'Screen_1/Text_1' (HmiTextBox): Value -50 is out of range for 'Width' (UInt32)",
+            StringComparison.Ordinal), "item context message: " + context);
+
+        // Import failure wrappers: unwrap TargetInvocationException, keep the type name, no localized .NET text.
+        string wrapped = (string)Invoke("DescribeImportFailure",
+            new TargetInvocationException(new InvalidOperationException("setter failed")));
+        Check(wrapped == "InvalidOperationException: setter failed", "invocation wrapper unwrapped: " + wrapped);
+        string data = (string)Invoke("DescribeImportFailure", new InvalidDataException(finnishMessage));
+        Check(data == "InvalidDataException: " + finnishMessage, "own message kept: " + data);
+        string format = (string)Invoke("DescribeImportFailure", new TargetInvocationException(new FormatException()));
+        Check(format.StartsWith("FormatException: ", StringComparison.Ordinal) && format.Contains("invalid number format"),
+            "bare FormatException gets invariant text: " + format);
+        string cast = (string)Invoke("DescribeImportFailure", new InvalidCastException("Unable to cast A to B."));
+        Check(cast == "InvalidCastException: Unable to cast A to B.", "own cast message kept: " + cast);
+
+        // Whole numbers written with a decimal point or exponent name the real fix, not "out of range".
+        string plain = RejectMessage(() => Invoke("ValidatePropertyValue", typeof(uint), JsonValue("400.0"), "Width"), "400.0 for uint");
+        Check(plain.Contains("plain JSON integer") && plain.Contains("for example 400") && !plain.Contains("out of range"),
+            "400.0 asks for a plain integer: " + plain);
+        string exponent = RejectMessage(() => Invoke("ValidatePropertyValue", typeof(int), JsonValue("4e2"), "Left"), "4e2 for int");
+        Check(exponent.Contains("plain JSON integer"), "4e2 asks for a plain integer: " + exponent);
+        string big = RejectMessage(() => Invoke("ValidatePropertyValue", typeof(uint), JsonValue("5000000000.0"), "Width"), "too big");
+        Check(big.Contains("out of range"), "5000000000.0 is out of range: " + big);
     }
 
     // hmi_update_screen_item leaf paths against the real V21 Openness types (typeof only, no TIA connection).

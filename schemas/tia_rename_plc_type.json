@@ -1,6 +1,6 @@
 {
   "name": "tia_rename_plc_type",
-  "description": "Rename one PLC data type (UDT) in place (no delete, re-import or overwrite) and verify by read-back. Fails without changes when any UDT or program block in the PLC already uses the new name (case-insensitive). Importing a UDT under a new name creates a second type instead; use this tool to rename. Only the PLC software\u0027s own folders are searched; objects inside S7-1500 software units are out of scope.",
+  "description": "Rename one PLC data type (UDT) in place (no delete, re-import or overwrite) and verify by read-back. Fails without changes when any UDT, program block or technology object in the PLC already uses the new name (case-insensitive). Importing a UDT under a new name creates a second type instead; use this tool to rename. Only the PLC software\u0027s own folders are searched; objects inside S7-1500 software units are out of scope.",
   "parameters": {
     "type": "object",
     "properties": {

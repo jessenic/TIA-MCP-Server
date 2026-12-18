@@ -1,6 +1,6 @@
 {
   "name": "tia_import_plc_type",
-  "description": "Import or update a PLC User Data Type (UDT). Default format is SIMATIC SD: the .s7dcl text inline (sd_code, with the .s7res text in sd_resources if it has multilingual texts) or a server-local .s7dcl file (file_path; a .s7res file with the same name next to it is imported with it). SimaticML is still accepted (xml_content, or a .xml file_path). The type is imported into the root PLC data type folder. Importing under a new name creates a second type; use tia_rename_plc_type to rename. Import a changed type before the blocks and DBs that use it.",
+  "description": "Import or update a PLC User Data Type (UDT). Default format is SIMATIC SD: the .s7dcl text inline (sd_code, with the .s7res text in sd_resources if it has multilingual texts) or a server-local .s7dcl file (file_path; a .s7res file with the same name next to it is imported with it). SimaticML is still accepted (xml_content, or a .xml file_path). The type is imported into the root PLC data type folder. Importing under a new name creates a second type; use tia_rename_plc_type to rename. Import a changed type before the blocks and DBs that use it. SIMATIC SD text is imported as UTF-8 with BOM and CRLF line breaks, so LF input is fine.",
   "parameters": {
     "type": "object",
     "properties": {

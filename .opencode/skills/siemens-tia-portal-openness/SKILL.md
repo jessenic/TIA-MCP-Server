@@ -64,10 +64,15 @@ The TIA Openness MCP server operates as a persistent daemon process maintaining 
   ```json
   { "file_path": "C:\\Projects\\Plant\\export\\plc\\PLC_1\\blocks\\Cyclic interrupt.xml", "overwrite": true }
   ```
-  OB `CyclicTime` and `PhaseOffset` in SimaticML are microseconds on S7-1500 and S7-1200 G2 (100 ms = `100000`) and milliseconds on the classic S7-1200 (100 ms = `100`). Read the `Warnings:` lines in the result.
+  OB `CyclicTime` and `PhaseOffset` in SimaticML are microseconds on S7-1500 and S7-1200 G2 (100 ms = `100000`) and milliseconds on the classic S7-1200 (100 ms = `100`). Read the `Warnings:` lines in the result; a stored `CyclicTime` or `PhaseOffset` that differs from the XML is listed there with the `tia_set_block_attribute` call that fixes it. SIMATIC SD text is imported with CRLF line breaks, so LF text is fine. The block number in the result is read from the project; `not confirmed` means another OB has that number, so check it with `tia_list_blocks`.
 - **`tia_import_plc_type`**: Import or replace a UDT from SIMATIC SD (`sd_code` with a `TYPE ... END_TYPE` declaration) or SimaticML, with the same parameters as `tia_import_block`.
 - **`tia_import_scl_block`**: Import generated SCL source (not SIMATIC SD): a complete `FUNCTION`, `FUNCTION_BLOCK`, `ORGANIZATION_BLOCK`, or `DATA_BLOCK` from `scl_code` or from a UTF-8 `.scl` `file_path`. Same-name blocks are replaced as whole blocks using backup/delete/reimport; import failures attempt to restore the backup. An inconsistent existing block is compiled once first; if it stays inconsistent the import stops without changes. Pass `backup: false` only when losing the old block on a failed import is acceptable. Compilation is enabled by default, and compile errors do not roll back the imported block. The block number can change on replace; the result warns when it does.
 - **`tia_rename_block`** / **`tia_rename_plc_type`**: Rename a block or UDT in place. Do not re-import under a new name; that creates a second object.
+- **`tia_rename_plc_tag`**: Rename one PLC tag in place. Run with `dry_run: true` first:
+  ```json
+  { "tag_name": "Motor1_Run", "new_name": "Motor1_Running", "dry_run": true }
+  ```
+  A new name already used in the CPU (PLC tag, constant, block, UDT or system block, case-insensitive) fails with `collision`. TIA Portal updates the uses in program blocks; run `tia_compile` afterwards. `HmiReferences` lists the Unified HMI tags that use the tag; the tool never rewrites them, so check `Updated` and `renamed_with_stale_references` after the rename. Export program text and HMI JSON again afterwards.
 - **`tia_delete_block`** / **`tia_delete_plc_type`**: Delete a program block or a UDT. Users of a deleted UDT become inconsistent; compile afterwards.
 - **`tia_set_block_attribute`**: Change an OB's `CyclicTime`, `PhaseOffset` or `PriorityNumber` in place, with an explicit unit:
   ```json
@@ -297,7 +302,7 @@ When modifying existing button functions (e.g. changing `SetBitInTag` to `Invert
   ```json
   { "tag_name": "HMI_Motor1_Run", "new_name": "HMI_Motor1_Running", "on_conflict": "fail", "dry_run": true }
   ```
-  After the rename, check `StructuredReferences` for references that still read the old name (`renamed_with_stale_references`). `script_references: "replace"` rewrites only script string literals that are exactly the old name. The PLC tag is not renamed, and old HMI JSON exports still contain the old name.
+  After the rename, check `StructuredReferences` for references that still read the old name (`renamed_with_stale_references`). `script_references: "replace"` rewrites only script string literals that are exactly the old name. The PLC tag is not renamed (use `tia_rename_plc_tag`), and old HMI JSON exports still contain the old name.
 ### Integrated HMI Connections & Communication Management
 - **`hmi_list_connections`**: Enumerate all configured HMI communication links on an HMI target:
   ```json

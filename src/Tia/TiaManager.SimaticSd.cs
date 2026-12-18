@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -175,8 +176,8 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
-        // Writes the SIMATIC SD input into a fresh temporary folder (inline text as UTF-8 with BOM; a file and its
-        // .s7res copied unchanged, so other files next to it never take part) and runs the import there.
+        // Writes the SIMATIC SD input into a fresh temporary folder as <baseName>.s7dcl (+ .s7res), UTF-8 with BOM and CRLF line
+        // breaks (inline text, or a file and its .s7res re-encoded, so other files next to it never take part), and runs the import there.
         private static T ImportSimaticSdDocument<T>(
             PlcImportDocument document,
             Func<DirectoryInfo, string, T> import)
@@ -185,23 +186,10 @@ namespace TiaOpennessMcp.Tia
             try
             {
                 Directory.CreateDirectory(directory);
-                string baseName;
-                if (document.FullPath != null)
-                {
-                    baseName = Path.GetFileNameWithoutExtension(document.FullPath);
-                    File.Copy(document.FullPath, Path.Combine(directory, baseName + PlcImportDocument.CodeExtension));
-                    string? resource = PlcImportDocument.FindResourceFile(document.FullPath);
-                    if (resource != null)
-                        File.Copy(resource, Path.Combine(directory, baseName + PlcImportDocument.ResourceExtension));
-                }
-                else
-                {
-                    baseName = SafeFileName(PlcImportDocument.FindDeclaration(document.Code)?.Name ?? "import");
-                    var utf8WithBom = new UTF8Encoding(true);
-                    File.WriteAllText(Path.Combine(directory, baseName + PlcImportDocument.CodeExtension), document.Code ?? "", utf8WithBom);
-                    if (document.Resources != null)
-                        File.WriteAllText(Path.Combine(directory, baseName + PlcImportDocument.ResourceExtension), document.Resources, utf8WithBom);
-                }
+                string baseName = document.FullPath != null
+                    ? Path.GetFileNameWithoutExtension(document.FullPath)
+                    : SafeFileName(PlcImportDocument.FindDeclaration(document.Code)?.Name ?? "import");
+                PlcImportDocument.WriteSimaticSdImportFiles(document, directory, baseName);
                 return import(new DirectoryInfo(directory), baseName);
             }
             finally
@@ -259,8 +247,37 @@ namespace TiaOpennessMcp.Tia
             if (result.State == DocumentResultState.Success)
                 ThrowIfNothingImported(imported.Count, overwrite, "block", fromFile, messages);
 
+            // SIMATIC SD has no OB number. TIA Portal V21 creates the OB as OB1 and gives it a free number only when the
+            // PLC is compiled (checked live: OB1 after the import, OB123 after tia_compile while Main is OB1), so a
+            // number that another OB already has is reported as assigned at the next compile.
+            var warnings = new List<string>();
+            var unconfirmedNumbers = new HashSet<PlcBlock>();
+            if (imported.OfType<OB>().Any())
+            {
+                List<KeyValuePair<string, long>> obNumbers = CollectObNumbers(plc.BlockGroup);
+                foreach (OB ob in imported.OfType<OB>())
+                {
+                    string? obName = TryReadBlockName(ob);
+                    long? number = TryReadBlockNumber(ob);
+                    if (obName == null || !number.HasValue)
+                        continue;
+                    string? conflict = DescribeObNumberConflict(obName, number.Value, obNumbers);
+                    if (conflict != null)
+                    {
+                        unconfirmedNumbers.Add(ob);
+                        warnings.Add(conflict);
+                    }
+                }
+            }
+
+            string NumberText(PlcBlock b)
+            {
+                long? number = TryReadBlockNumber(b);
+                return number.HasValue && !unconfirmedNumbers.Contains(b) ? number.Value.ToString(CultureInfo.InvariantCulture) : "assigned at the next compile";
+            }
+
             var lines = new List<string>();
-            string names = string.Join(", ", imported.Select(b => $"'{b.Name}' (Number {b.Number}, Language {b.ProgrammingLanguage})"));
+            string names = string.Join(", ", imported.Select(b => $"'{b.Name}' (Number {NumberText(b)}, Language {b.ProgrammingLanguage})"));
             if (result.State == DocumentResultState.PartialSuccess)
                 lines.Add($"Partially imported SIMATIC SD{fromFile}: {(names.Length > 0 ? names : "no block reported")}. Some content was not imported; see the TIA Portal messages.");
             else
@@ -270,13 +287,15 @@ namespace TiaOpennessMcp.Tia
             if (messages.Count > 0)
                 lines.Add("TIA Portal messages: " + FormatDocumentMessages(messages));
 
-            var warnings = new List<string>();
             foreach (OB ob in imported.OfType<OB>())
             {
                 string? secondaryType = null;
                 try { secondaryType = ob.SecondaryType; }
                 catch (Exception ex) when (!(ex is OutOfMemoryException)) { }
-                lines.Add($"OB '{ob.Name}' is OB{ob.Number} with SecondaryType '{secondaryType ?? "unknown"}'.");
+                string numberText = NumberText(ob);
+                lines.Add(numberText == "assigned at the next compile"
+                    ? $"OB '{ob.Name}' has SecondaryType '{secondaryType ?? "unknown"}'; TIA Portal assigns its number at the next compile (see the warnings)."
+                    : $"OB '{ob.Name}' is OB{numberText} with SecondaryType '{secondaryType ?? "unknown"}'.");
             }
             if ((declaration != null && declaration.IsOrganizationBlock) || imported.OfType<OB>().Any())
             {
@@ -285,6 +304,29 @@ namespace TiaOpennessMcp.Tia
             }
 
             return AppendImportNotes(string.Join(Environment.NewLine, lines), DescribeImportedObAttributes(imported, GetObTimeUnit(plc)), warnings);
+        }
+
+        // Name and number of every OB of the PLC (all folders); OBs whose name or number cannot be read are skipped.
+        private static List<KeyValuePair<string, long>> CollectObNumbers(PlcBlockGroup root)
+        {
+            var result = new List<KeyValuePair<string, long>>();
+            void Walk(PlcBlockGroup group)
+            {
+                foreach (PlcBlock block in group.Blocks)
+                {
+                    if (!(block is OB))
+                        continue;
+                    string? name = TryReadBlockName(block);
+                    long? number = TryReadBlockNumber(block);
+                    if (name != null && number.HasValue)
+                        result.Add(new KeyValuePair<string, long>(name, number.Value));
+                }
+                foreach (PlcBlockUserGroup sub in group.Groups)
+                    Walk(sub);
+            }
+            try { Walk(root); }
+            catch (Exception ex) when (!(ex is OutOfMemoryException)) { }
+            return result;
         }
 
         private static string ImportTypeSimaticSd(PlcSoftware plc, PlcImportDocument document, bool overwrite)

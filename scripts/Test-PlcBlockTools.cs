@@ -57,6 +57,7 @@ internal static class PlcBlockToolTests
         TestRegistrations();
         TestNameSelection();
         TestRenameCollision();
+        TestPlcTagRenameLogic();
         TestLookupNames();
         TestSclBackupDecision();
         TestImportSourceResolution();
@@ -71,7 +72,8 @@ internal static class PlcBlockToolTests
         {
             { "tia_delete_plc_type", new[] { "type_name" } },
             { "tia_rename_plc_type", new[] { "type_name", "new_name" } },
-            { "tia_rename_block", new[] { "block_name", "new_name" } }
+            { "tia_rename_block", new[] { "block_name", "new_name" } },
+            { "tia_rename_plc_tag", new[] { "tag_name", "new_name" } }
         };
         foreach (var pair in expected)
         {
@@ -82,12 +84,19 @@ internal static class PlcBlockToolTests
             Check(tool.InputSchema.Properties.ContainsKey("plc_name") && tool.InputSchema.Properties.ContainsKey("group_path"),
                 pair.Key + " exposes plc_name and group_path");
         }
-        foreach (string name in new[] { "tia_rename_plc_type", "tia_rename_block" })
+        foreach (string name in new[] { "tia_rename_plc_type", "tia_rename_block", "tia_rename_plc_tag" })
         {
             ToolProperty onConflict = tools.Single(tool => tool.Name == name).InputSchema.Properties["on_conflict"];
             Check(onConflict.Enum.SequenceEqual(new[] { "fail" }) && (string)onConflict.Default == "fail",
                 name + ".on_conflict allows and defaults to 'fail' only");
         }
+
+        ToolDefinition renameTag = tools.Single(tool => tool.Name == "tia_rename_plc_tag");
+        Check(renameTag.InputSchema.Properties.ContainsKey("table_name"), "tia_rename_plc_tag exposes table_name");
+        ToolProperty tagDryRun = renameTag.InputSchema.Properties["dry_run"];
+        Check(tagDryRun.Type == "boolean" && Equals(tagDryRun.Default, false), "tia_rename_plc_tag.dry_run is a boolean that defaults to false");
+        Check(renameTag.Description.Contains("tia_compile") && renameTag.Description.Contains("never rewritten"),
+            "tia_rename_plc_tag says a compile is needed and that HMI tags are not rewritten");
 
         foreach (string name in new[] { "tia_import_block", "tia_import_scl_block", "tia_import_plc_type" })
         {
@@ -148,6 +157,69 @@ internal static class PlcBlockToolTests
             "a block name colliding with the new type name is a collision");
         Check(!PlcBlockToolLogic.HasRenameCollision(new[] { "typeOld", "other" }, "typeOld", "typeNew"),
             "free new name is no collision");
+    }
+
+    private static void TestPlcTagRenameLogic()
+    {
+        Check(PlcTagRenameLogic.ReferencesPlcTag("Motor_Run", "Motor_Run"), "plain PLC tag reference matches");
+        Check(PlcTagRenameLogic.ReferencesPlcTag("\"Motor_Run\"", "Motor_Run"), "quoted PLC tag reference matches");
+        Check(PlcTagRenameLogic.ReferencesPlcTag("Motor_Run.%X0", "Motor_Run"), "bit slice of the PLC tag matches");
+        Check(PlcTagRenameLogic.ReferencesPlcTag("\"Motor_Run\".x", "Motor_Run"), "member of the quoted PLC tag matches");
+        Check(PlcTagRenameLogic.ReferencesPlcTag("Motor_Run[2]", "Motor_Run"), "array element of the PLC tag matches");
+        Check(!PlcTagRenameLogic.ReferencesPlcTag("Motor_Run2", "Motor_Run"), "longer tag name does not match");
+        Check(!PlcTagRenameLogic.ReferencesPlcTag("\"DB\".Motor_Run", "Motor_Run"), "DB member with the same name does not match");
+        Check(!PlcTagRenameLogic.ReferencesPlcTag("motor_run", "Motor_Run"), "reference match is case-sensitive");
+        Check(!PlcTagRenameLogic.ReferencesPlcTag(null, "Motor_Run") && !PlcTagRenameLogic.ReferencesPlcTag("", "Motor_Run"),
+            "empty PlcTag does not match");
+        Check(!PlcTagRenameLogic.ReferencesPlcTag("\"Motor_Run", "Motor_Run"), "unterminated quote does not match");
+
+        Check(PlcTagRenameLogic.RewritePlcTagReference("Motor_Run", "Motor_Run", "Pump_Run") == "Pump_Run", "plain reference is rewritten");
+        Check(PlcTagRenameLogic.RewritePlcTagReference("\"Motor_Run\".x", "Motor_Run", "Pump_Run") == "\"Pump_Run\".x",
+            "quoted reference keeps its quotes and member");
+        Check(PlcTagRenameLogic.RewritePlcTagReference("Motor_Run.%X0", "Motor_Run", "Pump_Run") == "Pump_Run.%X0", "bit slice suffix is kept");
+        Check(PlcTagRenameLogic.RewritePlcTagReference("\"DB\".Motor_Run", "Motor_Run", "Pump_Run") == "\"DB\".Motor_Run",
+            "other references are left unchanged");
+
+        Check(PlcTagRenameLogic.CheckNewTagName("Motor \"A\"") != null, "a double quote in the new tag name is rejected");
+        Check(PlcTagRenameLogic.CheckNewTagName("Motor A.1") == null, "a normal new tag name is accepted");
+
+        var scope = new[]
+        {
+            new KeyValuePair<string, string>("Pump_Run", "PLC tag in tag table 'Motors/T1'"),
+            new KeyValuePair<string, string>("FB_Seq", "program block"),
+            new KeyValuePair<string, string>("MAX_SPEED", "user constant in tag table 'Default tag table'")
+        };
+        Check(PlcTagRenameLogic.FindCollision(scope, "fb_seq") == "program block", "a block name clashes with the new tag name ignoring case");
+        Check(PlcTagRenameLogic.FindCollision(scope, "max_speed").StartsWith("user constant"), "a user constant name clashes");
+        Check(PlcTagRenameLogic.FindCollision(scope, "PUMP_RUN").Contains("Motors/T1"), "a tag clash names its tag table");
+        Check(PlcTagRenameLogic.FindCollision(scope, "Motor_Run_New") == null, "a free name is no clash");
+        Check(PlcBlockToolLogic.HasRenameCollision(new[] { "Motor_Run", "FB_Seq" }, "Motor_Run", "fb_seq") &&
+            !PlcBlockToolLogic.HasRenameCollision(new[] { "Motor_Run", "FB_Seq" }, "Motor_Run", "MOTOR_RUN"),
+            "mixed tag/block scope: block clash found, case-only rename allowed");
+
+        var located = new[]
+        {
+            new KeyValuePair<string, string>("Motor_Run", "Motors/T1"),
+            new KeyValuePair<string, string>("Other", "Default tag table")
+        };
+        string tableHint = PlcTagRenameLogic.OtherTableHint(located, "Motor_Run");
+        Check(tableHint != null && tableHint.Contains("'Motors/T1'") && tableHint.Contains("table_name"), "not found in a table names the table holding the tag");
+        Check(PlcTagRenameLogic.OtherTableHint(located, "motor_run") == null, "table hint needs an exact name");
+
+        var plc = new[] { "PLC_1", "S71500 station_1", "PLC_1_SW" };
+        Check(PlcTagRenameLogic.ClassifyConnectionPartner("plc_1", null, plc) == PlcTagRenameLogic.ThisPlc, "partner naming the PLC is this PLC");
+        Check(PlcTagRenameLogic.ClassifyConnectionPartner("PLC_2", "Station_2", plc) == PlcTagRenameLogic.OtherPlc, "partner naming another PLC is other PLC");
+        Check(PlcTagRenameLogic.ClassifyConnectionPartner(" ", null, plc) == PlcTagRenameLogic.UnknownPlc, "no partner data is unknown");
+
+        var references = new List<PlcTagHmiReference>
+        {
+            new PlcTagHmiReference { PlcMatch = PlcTagRenameLogic.ThisPlc, Updated = false },
+            new PlcTagHmiReference { PlcMatch = PlcTagRenameLogic.UnknownPlc, Updated = false },
+            new PlcTagHmiReference { PlcMatch = PlcTagRenameLogic.OtherPlc, Updated = false },
+            new PlcTagHmiReference { PlcMatch = PlcTagRenameLogic.ThisPlc, Updated = true },
+            new PlcTagHmiReference { PlcMatch = PlcTagRenameLogic.ThisPlc, Updated = null }
+        };
+        Check(PlcTagRenameLogic.CountStale(references) == 2, "stale count skips updated, unread and other-PLC references");
     }
 
     private static void TestLookupNames()
@@ -360,7 +432,28 @@ internal static class PlcBlockToolTests
         CallToolResult groupPath = Execute(registry, "tia_rename_block", Json(new { block_name = "FB_A", new_name = "FB_B", group_path = "/A" }));
         Check(groupPath.IsError && FirstText(groupPath).Contains("\"invalid_input\""), "malformed group_path is rejected");
 
+        CallToolResult tagPadded = Execute(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run ", new_name = "Pump_Run" }));
+        Check(tagPadded.IsError && FirstText(tagPadded).Contains("\"invalid_input\"") && FirstText(tagPadded).Contains("tag_name"),
+            "tia_rename_plc_tag rejects a padded tag_name as JSON invalid_input");
+        CallToolResult tagConflict = Execute(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run", new_name = "Pump_Run", on_conflict = "replace" }));
+        Check(tagConflict.IsError && FirstText(tagConflict).Contains("on_conflict supports only"), "tia_rename_plc_tag rejects on_conflict other than fail");
+        CallToolResult tagSlash = Execute(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run", new_name = "A/B" }));
+        Check(tagSlash.IsError && FirstText(tagSlash).Contains("\"invalid_input\"") && FirstText(tagSlash).Contains("new_name"),
+            "tia_rename_plc_tag validates new_name strictly");
+        CallToolResult tagQuote = Execute(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run", new_name = "Pump\"Run" }));
+        Check(tagQuote.IsError && FirstText(tagQuote).Contains("\"invalid_input\"") && FirstText(tagQuote).Contains("double quote"),
+            "tia_rename_plc_tag rejects a double quote in new_name");
+        CallToolResult tagSame = Execute(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run", new_name = "Motor_Run" }));
+        Check(tagSame.IsError && FirstText(tagSame).Contains("same as the current name"), "tia_rename_plc_tag rejects the same name");
+        CallToolResult tagGroup = Execute(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run", new_name = "Pump_Run", group_path = "/A" }));
+        Check(tagGroup.IsError && FirstText(tagGroup).Contains("\"invalid_input\""), "tia_rename_plc_tag rejects a malformed group_path");
+        CallToolResult tagTable = Execute(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run", new_name = "Pump_Run", table_name = " T1" }));
+        Check(tagTable.IsError && FirstText(tagTable).Contains("\"invalid_input\"") && FirstText(tagTable).Contains("table_name"),
+            "tia_rename_plc_tag rejects a padded table_name");
+        ExpectError(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run", new_name = "Pump_Run", dry_run = true }), "Not attached to TIA Portal");
+
         ExpectError(registry, "tia_delete_plc_type", Json(new { type_name = "typeHmiManual" }), "Not attached to TIA Portal");
+        ExpectError(registry, "tia_rename_plc_tag", Json(new { tag_name = "Motor_Run", new_name = "Pump_Run", table_name = "T1", group_path = "" }), "Not attached to TIA Portal");
         ExpectError(registry, "tia_rename_plc_type", Json(new { type_name = "typeA", new_name = "typeB" }), "Not attached to TIA Portal");
         ExpectError(registry, "tia_rename_block", Json(new { block_name = "FB_A", new_name = "FB_B", group_path = "" }), "Not attached to TIA Portal");
     }

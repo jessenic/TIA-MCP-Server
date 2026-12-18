@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace TiaOpennessMcp.Tools
@@ -72,6 +73,62 @@ namespace TiaOpennessMcp.Tools
         {
             string candidate = Path.ChangeExtension(codePath, ResourceExtension);
             return File.Exists(candidate) ? candidate : null;
+        }
+
+        /// <summary>
+        /// The text with every line break (CRLF, lone LF, lone CR) written as CRLF. Nothing else changes and no final
+        /// line break is added. TIA Portal writes SIMATIC SD with CRLF; LF input makes the indentation grow on each round trip.
+        /// </summary>
+        public static string ToCrLf(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return text ?? "";
+            var sb = new StringBuilder(text!.Length + 64);
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '\r')
+                {
+                    sb.Append("\r\n");
+                    if (i + 1 < text.Length && text[i + 1] == '\n') i++;
+                }
+                else if (c == '\n')
+                {
+                    sb.Append("\r\n");
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Writes the SIMATIC SD input that TIA Portal imports into directory as &lt;baseName&gt;.s7dcl and, when there are
+        /// resources, &lt;baseName&gt;.s7res: UTF-8 with BOM and CRLF line breaks. A file_path .s7dcl and the .s7res next to it
+        /// are read by their BOM or as strict UTF-8 (InvalidDataException when they are not valid UTF-8).
+        /// </summary>
+        public static void WriteSimaticSdImportFiles(PlcImportDocument document, string directory, string baseName)
+        {
+            if (document == null) throw new ArgumentNullException(nameof(document));
+            string code;
+            string? resources;
+            if (document.FullPath != null)
+            {
+                code = PlcImportSource.ReadText(document.FullPath);
+                string? resourceFile = FindResourceFile(document.FullPath);
+                resources = resourceFile != null ? PlcImportSource.ReadText(resourceFile) : null;
+            }
+            else
+            {
+                code = document.Code ?? "";
+                resources = document.Resources;
+            }
+
+            var utf8WithBom = new UTF8Encoding(true);
+            File.WriteAllText(Path.Combine(directory, baseName + CodeExtension), ToCrLf(code.TrimStart('\uFEFF')), utf8WithBom);
+            if (resources != null)
+                File.WriteAllText(Path.Combine(directory, baseName + ResourceExtension), ToCrLf(resources.TrimStart('\uFEFF')), utf8WithBom);
         }
 
         private static bool LooksLikeXml(string text) => text.TrimStart('\uFEFF', ' ', '\t', '\r', '\n').StartsWith("<", StringComparison.Ordinal);

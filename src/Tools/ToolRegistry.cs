@@ -267,7 +267,8 @@ namespace TiaOpennessMcp.Tools
                 "An OB imported from SIMATIC SD becomes a program cycle OB with a free number (a warning and the read-back say so); import SimaticML to keep another OB type. " +
                 "Import a changed PLC data type (tia_import_plc_type) before the blocks that use it. TIA Portal's import messages and a partial import are reported in the result. " +
                 "For SimaticML: OB attributes CyclicTime and PhaseOffset are microseconds on S7-1500 and S7-1200 G2 (100 ms = <CyclicTime>100000</CyclicTime>) and milliseconds on the classic S7-1200 (100 ms = <CyclicTime>100</CyclicTime>); the target CPU decides which. There is no 'PhaseShift' attribute. " +
-                "The XML is imported unchanged; suspicious OB settings are listed as warnings after the result text, and the cycle settings TIA stored for imported cyclic interrupt OBs are read back.",
+                "The XML is imported unchanged; suspicious OB settings are listed as warnings after the result text, and the cycle settings TIA stored for imported cyclic interrupt OBs are read back and compared with the XML (a difference is a warning). " +
+                "SIMATIC SD text is imported as UTF-8 with BOM and CRLF line breaks, so LF input is fine. TIA Portal gives an OB imported from SIMATIC SD a free number only when the PLC is compiled.",
                 schema =>
                 {
                     schema.Properties["sd_code"] = new ToolProperty
@@ -462,7 +463,7 @@ namespace TiaOpennessMcp.Tools
             Register("tia_import_plc_type", "Import or update a PLC User Data Type (UDT). Default format is SIMATIC SD: the .s7dcl text inline (sd_code, with the .s7res text in sd_resources if it has multilingual texts) " +
                 "or a server-local .s7dcl file (file_path; a .s7res file with the same name next to it is imported with it). SimaticML is still accepted (xml_content, or a .xml file_path). " +
                 "The type is imported into the root PLC data type folder. Importing under a new name creates a second type; use tia_rename_plc_type to rename. " +
-                "Import a changed type before the blocks and DBs that use it.",
+                "Import a changed type before the blocks and DBs that use it. SIMATIC SD text is imported as UTF-8 with BOM and CRLF line breaks, so LF input is fine.",
                 schema =>
                 {
                     schema.Properties["sd_code"] = new ToolProperty

@@ -306,3 +306,31 @@ and synthetic files. Run these on a disposable project copy:
 - Repair on one screen with layer-less items, following the tool's `Note` (archive, export, dry-run import, delete, import, save): `hmi_check_item_layers` then reports the screen `ok`; compare the recreated items with the export, including list properties such as polyline points.
 - With a project open in TIA Portal: the file can be read while TIA Portal holds it, and right after `tia_save_project` the result includes the saved changes.
 - A project saved by another TIA Portal version: check `Reliable`, `unknown` screens and `Warnings` before trusting the result.
+
+## 12. Open live checks for issue #24 and `tia_rename_plc_tag`
+
+The issue #24 fixes and `tia_rename_plc_tag` were tested offline only. Run
+these on a disposable project copy (for example `C:\Projects\Plant`) with TIA
+Portal V21. Call `tia_get_status` first and save nothing you want to keep.
+
+### `tia_rename_plc_tag`
+
+Prepare a PLC tag `MCP_TEST_Run` (Bool, for example `%M100.0`) that is used
+in a LAD network and in an SCL block, and a Unified HMI tag whose PLC tag is
+`MCP_TEST_Run` through a connection to this PLC.
+
+- Dry run: `{ "tag_name": "MCP_TEST_Run", "new_name": "MCP_TEST_Running", "dry_run": true }`. Expect status `dry_run`, `DataType` and `LogicalAddress` filled, and the HMI tag in `HmiReferences` with `PlcMatch: "this_plc"` and `Updated: null`. Nothing changes in the project.
+- Rename without `dry_run`. Expect status `renamed`, the tag table holding `MCP_TEST_Running` with the same data type and address, and `Updated: true` for the HMI tag. Run `tia_compile`: the LAD and SCL blocks compile without errors and show the new name (`tia_get_block_code`). Check the HMI tag's PLC tag with `hmi_list_tags` and run `hmi_compile`. If the HMI tag still reads the old name, the status must be `renamed_with_stale_references` with `StaleHmiReferenceCount` set; note which case TIA produced.
+- Collision with a block: rename the tag to the name of an existing FB in other casing (for example `fb_motor` for `FB_Motor`). Expect status `collision` naming the program block; nothing changes.
+- Collision with a user constant: create a test constant with `tia_create_user_constant` and rename the tag to its name. Expect status `collision` naming the user constant and its tag table.
+- Not found: pass a wrong `table_name`; the message names the table that holds the tag. Pass a block name as `tag_name`; the message points to `tia_rename_block`.
+- If the project has a safety (F) tag, run a dry run on it and read the warning. Do not rename it without the operator's approval.
+
+### Issue #24 fixes
+
+Run on TIA Portal V21 Update 2 (2026-12-18): B, C and D pass as written below. A did not reproduce on Update 2 (the indentation stayed the same with the old and the new server, inline and through `file_path`); repeat A on Update 3, where the issue was seen.
+
+- LF round trip (A): read an SCL FB and a LAD FB with `tia_get_block_code`, replace every CRLF in `Source` with LF, import with `sd_code`, read the block again and repeat three times. The `NETWORK` code lines keep the indentation TIA Portal exported; they do not grow on each round trip. Repeat once through `file_path` with an LF `.s7dcl` file.
+- OB number (B): with `Main` as OB1, read `Main` with `tia_get_block_code`, change the OB name in `Source`, and import it with `sd_code`. The result says the number is assigned at the next compile and the warning names `Main`. After `tia_compile`, `tia_list_blocks` shows the free number (OB123 on V21 Update 2). Delete the test OB afterwards.
+- OB cycle time (D): import a SimaticML cyclic interrupt OB30 with `<CyclicTime>100</CyclicTime>` on a classic S7-1200. If TIA stores another value (for example 0 ms), the result has a `Warnings:` line that names both values and the `tia_set_block_attribute` call; run that call and check `tia_get_block_attributes`. On V21 Update 2 the warning appears even with TIA's own export. Repeat on an S7-1500 with `100000`.
+- Number range (C): export a screen with `hmi_export_json`, set an `HmiTextBox` `Width` to `-50`, and import with `dry_run: true` and then without it. Both fail before any change with `Item '<screen>/<item>' (HmiTextBox): Value -50 is out of range for 'Width' (UInt32): expected an integer from 0 to 4294967295.`, also when Windows uses another display language. The screen is unchanged afterwards. `hmi_update_screen_item` with `Width` `-50` fails with the same kind of message.

@@ -270,7 +270,7 @@ namespace TiaOpennessMcp.Tia
                 int remainingScripts = result.ScriptOccurrences.Count(occurrence => !occurrence.Replaced);
                 if (remainingScripts > 0)
                     result.Warnings.Add($"{remainingScripts} script text occurrence(s) of '{tagName}' were not changed; review them (see ScriptOccurrences with Replaced=false).");
-                result.Warnings.Add("The PLC tag is not renamed. HMI JSON exports made before the rename still use the old name; export again before importing.");
+                result.Warnings.Add("The PLC tag is not renamed; rename it with tia_rename_plc_tag. HMI JSON exports made before the rename still use the old name; export again before importing.");
                 return result;
             }
             catch (Exception ex) when (mutationStarted && IsHmiTagMutationFailure(ex))

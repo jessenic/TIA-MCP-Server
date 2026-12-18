@@ -1,0 +1,47 @@
+{
+  "name": "tia_rename_plc_tag",
+  "description": "Rename one PLC tag (a tag in a PLC tag table) in place with TIA\u0027s own rename and verify by exact read-back; the data type and address must stay unchanged. TIA Portal updates the uses in program blocks itself; run tia_compile afterwards. Fails without changes when the new name is already used in the CPU by a PLC tag in any tag table, a user or system constant, a program block, a technology object, a PLC data type or a system block (case-insensitive). A best-effort scan lists the Unified HMI tags whose PLC tag is this tag and reads them back after the rename (Updated=true or false); they are never rewritten. Run with dry_run=true first. Only the PLC software\u0027s own folders are searched; objects inside S7-1500 software units are out of scope.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "tag_name": {
+        "type": "string",
+        "description": "Exact current name of the PLC tag (case-sensitive)."
+      },
+      "new_name": {
+        "type": "string",
+        "description": "New name; no leading/trailing whitespace, control characters, path separators or double quotes."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has multiple PLCs."
+      },
+      "table_name": {
+        "type": "string",
+        "description": "Exact name of the tag table that holds the tag. Omit to search every tag table."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Exact tag-table group path, e.g. \u0027Motors/Line1\u0027. Omit to search all groups; an empty string means only the tag tables directly under \u0027PLC tags\u0027."
+      },
+      "on_conflict": {
+        "type": "string",
+        "description": "Conflict policy; only \u0027fail\u0027 is supported, existing names are never overwritten.",
+        "enum": [
+          "fail"
+        ],
+        "default": "fail"
+      },
+      "dry_run": {
+        "type": "boolean",
+        "description": "Only check the rename and list the HMI references; change nothing (default: false).",
+        "default": false
+      }
+    },
+    "required": [
+      "tag_name",
+      "new_name"
+    ],
+    "additionalProperties": false
+  }
+}

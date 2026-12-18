@@ -1,6 +1,6 @@
 {
   "name": "tia_rename_block",
-  "description": "Rename one PLC program block (OB/FB/FC/DB) in place and verify by read-back; the block number is left unchanged. Fails without changes when any program block or PLC data type in the PLC already uses the new name (case-insensitive). PLC data types are renamed with tia_rename_plc_type. Only the PLC software\u0027s own folders are searched; objects inside S7-1500 software units are out of scope.",
+  "description": "Rename one PLC program block (OB/FB/FC/DB) in place and verify by read-back; the block number is left unchanged. Fails without changes when any program block or PLC data type or technology object in the PLC already uses the new name (case-insensitive). PLC data types are renamed with tia_rename_plc_type. Only the PLC software\u0027s own folders are searched; objects inside S7-1500 software units are out of scope.",
   "parameters": {
     "type": "object",
     "properties": {

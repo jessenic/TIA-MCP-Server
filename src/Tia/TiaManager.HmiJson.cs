@@ -799,12 +799,9 @@ namespace TiaOpennessMcp.Tia
                     }
                     catch (Exception error) when (!(error is OutOfMemoryException))
                     {
-                        Exception cause = error;
-                        while (cause is TargetInvocationException && cause.InnerException != null)
-                            cause = cause.InnerException;
                         throw new HmiItemImportException(
                             $"Item '{label}' ({deferred.Item.Type}) failed after the rest of the import was committed: " +
-                            $"{cause.GetType().Name}: {cause.Message}", cause);
+                            DescribeImportFailure(error), UnwrapImportFailure(error));
                     }
                     var only = new HmiJsonScreen
                     {
@@ -1508,11 +1505,9 @@ namespace TiaOpennessMcp.Tia
 
             foreach (HmiJsonScreen screenDocument in plan.Screens)
             {
-                if (!screenDocument.Props.TryGetValue("Width", out JsonElement screenWidth) ||
-                    !screenDocument.Props.TryGetValue("Height", out JsonElement screenHeight) ||
-                    screenWidth.GetUInt32() == 0 || screenHeight.GetUInt32() == 0)
-                    throw new InvalidDataException($"Screen '{screenDocument.Name}' must include nonzero Width and Height properties.");
-                ValidateProperties(typeof(HmiScreen), screenDocument.Props);
+                ValidateScreenSize(screenDocument);
+                WithValidationContext($"Screen '{screenDocument.Name}'",
+                    () => ValidateProperties(typeof(HmiScreen), screenDocument.Props));
                 ValidateTexts(typeof(HmiScreen), screenDocument.Text);
                 var partialItems = new List<string>();
                 foreach (HmiJsonItem itemDocument in screenDocument.Items)
@@ -1527,7 +1522,8 @@ namespace TiaOpennessMcp.Tia
                             $"Custom widget '{screenDocument.Name}/{itemDocument.Name}' must already exist: V21 does not expose its creation type in the public API.");
                     if (itemDocument.Props.Count > 256 || (itemDocument.Text?.Count ?? 0) > 64)
                         throw new InvalidDataException($"Item '{screenDocument.Name}/{itemDocument.Name}' has too many properties.");
-                    ValidateProperties(itemType, itemDocument.Props);
+                    string itemContext = $"Item '{screenDocument.Name}/{itemDocument.Name}' ({itemDocument.Type})";
+                    WithValidationContext(itemContext, () => ValidateProperties(itemType, itemDocument.Props));
                     if (itemDocument.Text != null)
                         ValidateTexts(itemType, itemDocument.Text);
                     if (itemDocument.Interface != null && FindOptionalProperty(itemType, "Interface") == null)
@@ -1544,7 +1540,7 @@ namespace TiaOpennessMcp.Tia
                     }
                     foreach (var itemProperty in itemDocument.Props)
                         effectiveProperties[itemProperty.Key] = itemProperty.Value;
-                    ValidateProperties(itemType, effectiveProperties);
+                    WithValidationContext(itemContext, () => ValidateProperties(itemType, effectiveProperties));
                     if (itemDocument.Dynamizations != null)
                     {
                         foreach (HmiJsonDynamization dynamization in itemDocument.Dynamizations)
@@ -1591,6 +1587,72 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
+        /// <summary>
+        /// Checks that a screen document carries Width and Height as nonzero unsigned integers (HmiScreen uses UInt32).
+        /// </summary>
+        private static void ValidateScreenSize(HmiJsonScreen screenDocument)
+        {
+            bool hasWidth = screenDocument.Props.TryGetValue("Width", out JsonElement screenWidth);
+            bool hasHeight = screenDocument.Props.TryGetValue("Height", out JsonElement screenHeight);
+            if (!hasWidth || !hasHeight ||
+                !IsPositiveUInt32(screenWidth) || !IsPositiveUInt32(screenHeight))
+            {
+                string got = hasWidth && hasHeight
+                    ? $" (got Width {screenWidth.GetRawText()}, Height {screenHeight.GetRawText()})"
+                    : "";
+                throw new InvalidDataException(
+                    $"Screen '{screenDocument.Name}' must include nonzero Width and Height properties{got}; " +
+                    $"expected integers from 1 to {uint.MaxValue.ToString(CultureInfo.InvariantCulture)}.");
+            }
+        }
+
+        private static bool IsPositiveUInt32(JsonElement value)
+        {
+            return value.ValueKind == JsonValueKind.Number && value.TryGetUInt32(out uint number) && number > 0;
+        }
+
+        /// <summary>Prefixes a plan validation error with the screen or item it belongs to.</summary>
+        private static void WithValidationContext(string context, Action validate)
+        {
+            try
+            {
+                validate();
+            }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException(context + ": " + error.Message, error);
+            }
+        }
+
+        /// <summary>
+        /// Describes why an HMI tag or screen item failed during the import as "ExceptionType: message".
+        /// TargetInvocationException wrappers are removed. Openness exceptions keep their (TIA UI language) message;
+        /// our own number conversion errors, whose .NET default text is localized, get invariant English text.
+        /// </summary>
+        private static string DescribeImportFailure(Exception error)
+        {
+            Exception cause = UnwrapImportFailure(error);
+            string message = cause.Message;
+            bool fromOpenness = cause.StackTrace?.Contains("Siemens.") == true ||
+                cause.GetType().Namespace?.StartsWith("Siemens.", StringComparison.Ordinal) == true;
+            // .NET's own FormatException/OverflowException texts are localized and say nothing useful; value
+            // conversion errors already arrive as InvalidDataException. Keep every other message (it names types).
+            if (!fromOpenness)
+            {
+                if (cause is FormatException) message = "a value has an invalid number format or is out of range.";
+                else if (cause is OverflowException) message = "a value is out of range for its target type.";
+            }
+            return cause.GetType().Name + ": " + message;
+        }
+
+        private static Exception UnwrapImportFailure(Exception error)
+        {
+            Exception cause = error;
+            while (cause is TargetInvocationException && cause.InnerException != null)
+                cause = cause.InnerException;
+            return cause;
+        }
+
         private static void ValidatePropertyValue(Type propertyType, JsonElement value, string propertyName)
         {
             if (IsPartType(propertyType))
@@ -1622,6 +1684,8 @@ namespace TiaOpennessMcp.Tia
                 throw new InvalidDataException($"Value for property '{propertyName}' has the wrong JSON type.");
             if (effectiveType.IsEnum)
                 ParseEnumValue(effectiveType, value.GetString()!, propertyName);
+            else if (value.ValueKind == JsonValueKind.Number)
+                ConvertJsonValue(effectiveType, value, propertyName); // range and integer check before anything is applied
         }
 
         private static void ValidateTexts(Type itemType, Dictionary<string, JsonElement> texts)
@@ -1699,11 +1763,8 @@ namespace TiaOpennessMcp.Tia
                 }
                 catch (Exception error) when (!(error is HmiItemImportException))
                 {
-                    Exception cause = error;
-                    while (cause is TargetInvocationException && cause.InnerException != null)
-                        cause = cause.InnerException;
                     throw new HmiItemImportException(
-                        $"HMI tag '{tagDocument.Name}' failed: {cause.GetType().Name}: {cause.Message}", cause);
+                        $"HMI tag '{tagDocument.Name}' failed: {DescribeImportFailure(error)}", UnwrapImportFailure(error));
                 }
             }
             foreach (HmiJsonAlarm alarmDocument in plan.Alarms)
@@ -1735,13 +1796,10 @@ namespace TiaOpennessMcp.Tia
                     }
                     catch (Exception error) when (!(error is HmiItemImportException))
                     {
-                        Exception cause = error;
-                        while (cause is TargetInvocationException && cause.InnerException != null)
-                            cause = cause.InnerException;
                         throw new HmiItemImportException(
                             $"Item '{screen.Name}/{itemDocument.Name}' ({itemDocument.Type}) failed: " +
-                            $"{cause.GetType().Name}: {cause.Message}",
-                            cause);
+                            DescribeImportFailure(error),
+                            UnwrapImportFailure(error));
                     }
                 }
 
@@ -1941,7 +1999,16 @@ namespace TiaOpennessMcp.Tia
             if (!property.CanWrite || property.SetMethod == null || !property.SetMethod.IsPublic)
                 throw new InvalidDataException($"Property '{property.Name}' is read-only.");
 
-            object? converted = ConvertJsonValue(propertyType, value, property.Name);
+            object? converted;
+            try
+            {
+                converted = ConvertJsonValue(propertyType, value, property.Name);
+            }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException(
+                    $"Cannot set '{property.Name}' to {value.GetRawText()} on '{target.GetType().Name}': {error.Message}", error);
+            }
             // Skip values that are already set. Some Openness setters always throw even when the getter works
             // (for example HmiIOField.ShowInputHint in V21), and the compact defaults would hit them on every item.
             if (TryGetPropertyValue(target, property, out object? current) && Equals(current, converted))
@@ -1974,6 +2041,79 @@ namespace TiaOpennessMcp.Tia
         }
 
         private static object? ConvertJsonValue(Type targetType, JsonElement value, string propertyName)
+        {
+            // JsonElement.GetXxx throws a FormatException without a message for out-of-range or fractional
+            // numbers, so .NET Framework fills in its default text in the UI language. Report our own
+            // invariant English text instead, naming the value, property and target type.
+            try
+            {
+                return ConvertJsonValueCore(targetType, value, propertyName);
+            }
+            catch (FormatException error)
+            {
+                throw new InvalidDataException(DescribeInvalidNumber(targetType, value, propertyName), error);
+            }
+            catch (OverflowException error)
+            {
+                throw new InvalidDataException(DescribeInvalidNumber(targetType, value, propertyName), error);
+            }
+            catch (InvalidOperationException error)
+            {
+                throw new InvalidDataException(
+                    $"Value {value.GetRawText()} for '{propertyName}' has the wrong JSON type ({value.ValueKind}); " +
+                    $"expected {DescribeExpectedJson(targetType)} for {targetType.Name}.", error);
+            }
+        }
+
+        private static string DescribeInvalidNumber(Type targetType, JsonElement value, string propertyName)
+        {
+            string? range = DescribeIntegerRange(targetType);
+            if (range == null)
+                return $"Value {value.GetRawText()} is out of range for '{propertyName}' ({targetType.Name}).";
+            decimal number = 0;
+            bool isDecimal = value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out number);
+            bool fractional = isDecimal && number != decimal.Truncate(number);
+            if (isDecimal && !fractional && IsInIntegerRange(targetType, number))
+                return $"Value {value.GetRawText()} for '{propertyName}' must be written as a plain JSON integer without a decimal point or exponent " +
+                       $"({targetType.Name}), for example {decimal.Truncate(number).ToString("0", CultureInfo.InvariantCulture)}.";
+            return fractional
+                ? $"Value {value.GetRawText()} for '{propertyName}' is not an integer ({targetType.Name}): expected an integer {range}."
+                : $"Value {value.GetRawText()} is out of range for '{propertyName}' ({targetType.Name}): expected an integer {range}.";
+        }
+
+        private static bool IsInIntegerRange(Type targetType, decimal number)
+        {
+            if (targetType == typeof(byte)) return number >= byte.MinValue && number <= byte.MaxValue;
+            if (targetType == typeof(short)) return number >= short.MinValue && number <= short.MaxValue;
+            if (targetType == typeof(ushort)) return number >= ushort.MinValue && number <= ushort.MaxValue;
+            if (targetType == typeof(int)) return number >= int.MinValue && number <= int.MaxValue;
+            if (targetType == typeof(uint)) return number >= uint.MinValue && number <= uint.MaxValue;
+            if (targetType == typeof(long)) return number >= long.MinValue && number <= long.MaxValue;
+            if (targetType == typeof(ulong)) return number >= ulong.MinValue && number <= ulong.MaxValue;
+            return false;
+        }
+
+        private static string? DescribeIntegerRange(Type targetType)
+        {
+            CultureInfo invariant = CultureInfo.InvariantCulture;
+            if (targetType == typeof(byte)) return "from " + byte.MinValue.ToString(invariant) + " to " + byte.MaxValue.ToString(invariant);
+            if (targetType == typeof(short)) return "from " + short.MinValue.ToString(invariant) + " to " + short.MaxValue.ToString(invariant);
+            if (targetType == typeof(ushort)) return "from " + ushort.MinValue.ToString(invariant) + " to " + ushort.MaxValue.ToString(invariant);
+            if (targetType == typeof(int)) return "from " + int.MinValue.ToString(invariant) + " to " + int.MaxValue.ToString(invariant);
+            if (targetType == typeof(uint)) return "from " + uint.MinValue.ToString(invariant) + " to " + uint.MaxValue.ToString(invariant);
+            if (targetType == typeof(long)) return "from " + long.MinValue.ToString(invariant) + " to " + long.MaxValue.ToString(invariant);
+            if (targetType == typeof(ulong)) return "from " + ulong.MinValue.ToString(invariant) + " to " + ulong.MaxValue.ToString(invariant);
+            return null;
+        }
+
+        private static string DescribeExpectedJson(Type targetType)
+        {
+            if (targetType == typeof(string) || targetType == typeof(Color) || targetType.IsEnum) return "a JSON string";
+            if (targetType == typeof(bool)) return "true or false";
+            return "a JSON number";
+        }
+
+        private static object? ConvertJsonValueCore(Type targetType, JsonElement value, string propertyName)
         {
             if (targetType == typeof(string)) return value.GetString();
             if (targetType == typeof(Color)) return ParseJsonColor(value.GetString()!, propertyName);
